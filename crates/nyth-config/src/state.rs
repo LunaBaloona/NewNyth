@@ -1,7 +1,6 @@
 //! Device state management for the NewNyth GUI.
 
 use roccat_nyth_hid::protocol::*;
-use roccat_nyth_profile::NythDevice;
 use roccat_nyth_profile::config::{AppSettings, AutoSwitchConfig, OpenersConfig, ProfileNames};
 
 /// Session-bus connection with a call timeout. zbus 5 sets timeouts per
@@ -14,12 +13,13 @@ fn zbus_client(timeout: std::time::Duration) -> Result<zbus::blocking::Connectio
 }
 
 /// Tell the nythd daemon about a profile switch it cannot observe itself.
+/// Runs on the device thread after the GUI switched the profile.
 /// Writing the active-profile byte on the device produces no hardware event,
 /// so without this nudge the daemon's record of the current profile goes
 /// stale and its later decisions (auto-switch, application buttons) use the
 /// wrong profile. Same pattern as nythctl's notifier: the result is advisory
 /// and failures are ignored (no daemon, or no session bus).
-fn notify_daemon_profile_changed(profile_number: u8) {
+pub fn notify_daemon_profile_changed(profile_number: u8) {
     let Ok(conn) = zbus_client(std::time::Duration::from_millis(500)) else {
         return;
     };
@@ -35,12 +35,7 @@ fn notify_daemon_profile_changed(profile_number: u8) {
     let _: Result<(), _> = proxy.call("ProfileChangedOutside", &(profile_number,));
 }
 
-/// Cached state for a single profile.
-#[derive(Clone)]
-pub struct ProfileState {
-    pub settings: ProfileSettings,
-    pub buttons: ProfileButtons,
-}
+pub use crate::device::ProfileState;
 
 /// All device state needed by the GUI.
 pub struct DeviceState {
@@ -59,7 +54,8 @@ pub struct DeviceState {
     /// from `settings.json`. Not device state, but this is the one
     /// loaded-everywhere config holder the GUI reads at startup.
     pub app_settings: AppSettings,
-    /// Device-level TCU/DCU state, read on (re)connect.
+    /// Device-level TCU/DCU state, read on (re)connect and after every
+    /// TCU/DCU write.
     pub control_unit: Option<ControlUnitReport>,
 }
 
@@ -83,137 +79,30 @@ impl DeviceState {
         }
     }
 
-    pub fn load_from_device() -> Self {
-        let nyth = match NythDevice::open_first() {
-            Ok(n) => n,
-            Err(e) => {
-                let mut state = Self::disconnected();
-                state.error_message = Some(format!("No device found: {}", e));
-                return state;
-            }
-        };
-
-        let info = nyth.info();
-        let mut state = DeviceState {
-            device_name: info.name.clone(),
-            hidraw_path: info.hidraw_path.to_string_lossy().to_string(),
-            firmware: nyth.read_firmware_version().unwrap_or_else(|_| "?".into()),
-            active_profile: nyth.read_active_profile().unwrap_or(0),
-            profiles: vec![None; NYTH_PROFILE_NUM as usize],
+    /// A connected mouse as read by the device thread, plus the config
+    /// files (cheap local reads).
+    pub fn from_snapshot(snapshot: crate::device::Snapshot) -> Self {
+        Self {
+            device_name: snapshot.device_name,
+            hidraw_path: snapshot.hidraw_path,
+            firmware: snapshot.firmware,
+            active_profile: snapshot.active_profile,
+            profiles: snapshot.profiles,
             connected: true,
             error_message: None,
             openers: OpenersConfig::load(),
             autoswitch: AutoSwitchConfig::load(),
             profile_names: ProfileNames::load(),
             app_settings: AppSettings::load(),
-            control_unit: nyth.read_control_unit().ok(),
-        };
-
-        for i in 0..NYTH_PROFILE_NUM {
-            let settings = match nyth.read_profile_settings(i) {
-                Ok(s) => s,
-                Err(e) => {
-                    log::warn!("Could not read profile {} settings: {}", i + 1, e);
-                    continue;
-                }
-            };
-            let buttons = match nyth.read_profile_buttons(i) {
-                Ok(b) => b,
-                Err(e) => {
-                    log::warn!("Could not read profile {} buttons: {}", i + 1, e);
-                    continue;
-                }
-            };
-            state.profiles[i as usize] = Some(ProfileState { settings, buttons });
+            control_unit: snapshot.control_unit,
         }
+    }
 
+    /// No mouse: `error` says why.
+    pub fn not_found(error: String) -> Self {
+        let mut state = Self::disconnected();
+        state.error_message = Some(error);
         state
-    }
-
-    pub fn apply_active_profile(&self, index: u8) -> Result<(), String> {
-        let nyth = NythDevice::open_first().map_err(|e| e.to_string())?;
-        nyth.write_active_profile(index)
-            .map_err(|e| e.to_string())?;
-        notify_daemon_profile_changed(index + 1);
-        Ok(())
-    }
-
-    /// Read just the active-profile byte. Polled at ~1 Hz so the profile
-    /// indicator follows external changes (e.g. the daemon's auto-switch).
-    pub fn read_active_profile(&self) -> Result<u8, String> {
-        let nyth = NythDevice::open_first().map_err(|e| e.to_string())?;
-        nyth.read_active_profile().map_err(|e| e.to_string())
-    }
-
-    pub fn apply_profile_settings(
-        &self,
-        index: u8,
-        settings: &mut ProfileSettings,
-    ) -> Result<(), String> {
-        let nyth = NythDevice::open_first().map_err(|e| e.to_string())?;
-        nyth.write_profile_settings(index, settings)
-            .map_err(|e| e.to_string())?;
-        if index == self.active_profile {
-            let _ = nyth.write_active_profile(index);
-        }
-        Ok(())
-    }
-
-    pub fn apply_profile_buttons(
-        &self,
-        index: u8,
-        buttons: &mut ProfileButtons,
-    ) -> Result<(), String> {
-        let nyth = NythDevice::open_first().map_err(|e| e.to_string())?;
-        nyth.write_profile_buttons(index, buttons)
-            .map_err(|e| e.to_string())?;
-        if index == self.active_profile {
-            let _ = nyth.write_active_profile(index);
-        }
-        Ok(())
-    }
-
-    /// Re-read the device-level control unit (TCU/DCU) so the UI can
-    /// reflect the confirmed state after a write.
-    pub fn refresh_control_unit(&mut self) {
-        self.control_unit = NythDevice::open_first()
-            .and_then(|nyth| nyth.read_control_unit())
-            .ok();
-    }
-
-    /// Set the lift-off distance (distance control unit). Device-level:
-    /// applies immediately to every profile.
-    pub fn apply_distance_control(&self, dcu: DistanceControl) -> Result<(), String> {
-        let nyth = NythDevice::open_first().map_err(|e| e.to_string())?;
-        nyth.write_distance_control(dcu).map_err(|e| e.to_string())
-    }
-
-    /// Turn the tracking control unit off. Device-level and immediate;
-    /// switching it back on goes through the calibration wizard.
-    pub fn apply_tracking_control_off(&self) -> Result<(), String> {
-        let nyth = NythDevice::open_first().map_err(|e| e.to_string())?;
-        nyth.write_tracking_control_off().map_err(|e| e.to_string())
-    }
-
-    /// Start the surface-calibration handshake (see the wizard).
-    pub fn apply_tracking_control_start(&self) -> Result<(), String> {
-        let nyth = NythDevice::open_first().map_err(|e| e.to_string())?;
-        nyth.write_tracking_control_start()
-            .map_err(|e| e.to_string())
-    }
-
-    /// Commit a finished calibration (answers "keep" to the wizard).
-    pub fn apply_tracking_control_accept(&self) -> Result<(), String> {
-        let nyth = NythDevice::open_first().map_err(|e| e.to_string())?;
-        nyth.write_tracking_control_accept()
-            .map_err(|e| e.to_string())
-    }
-
-    /// Abandon a calibration (answers "discard", or cancels mid-test).
-    pub fn apply_tracking_control_cancel(&self) -> Result<(), String> {
-        let nyth = NythDevice::open_first().map_err(|e| e.to_string())?;
-        nyth.write_tracking_control_cancel()
-            .map_err(|e| e.to_string())
     }
 
     // ── TCU calibration event watch ──────────────────────────────

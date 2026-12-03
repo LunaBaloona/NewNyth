@@ -3,7 +3,7 @@
 //! These run the real profile API and the real hidraw handshake code; only
 //! the device node is replaced by `MockNyth`. They pin the protocol
 //! sequences (what is written, in which order, under which lock), the
-//! guarantees the API makes (finalized headers and checksums, rejected
+//! guarantees the API makes (finalised headers and checksums, rejected
 //! cross-profile replies) and how failures surface (busy, error statuses,
 //! an unplugged mouse), none of which CI could check without hardware.
 
@@ -195,7 +195,7 @@ fn settings_write_finalizes_header_and_checksum() {
     assert_eq!(stored.profile_index, 2);
     assert!(stored.validate_checksum());
     assert_eq!(stored.cpi_level(0), 1600);
-    // The caller's copy is finalized too, so it matches what was sent.
+    // The caller's copy is finalised too, so it matches what was sent.
     assert_eq!(bytemuck::bytes_of(&s), bytemuck::bytes_of(&stored));
     // The profile the copy came from is untouched.
     assert_ne!(mock(&nyth).settings(0).cpi_level(0), 1600);
