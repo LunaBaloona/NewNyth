@@ -331,33 +331,10 @@ pub fn open_xdg_folder(xdg_name: &str) {
     }
 }
 
-/// Master switch for desktop notifications (the Settings tab's
-/// "Desktop notifications" checkbox, persisted in `settings.json` and
-/// reloaded by the daemon on config change). Status popups are handy
-/// but not universal; a stuck-informative daemon should be silenced
-/// without a systemd override. Defaults to on, the behaviour before
-/// the switch existed.
-static NOTIFICATIONS_ENABLED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(true);
-
-/// Set the notification switch (called at daemon startup and on every
-/// config reload).
-pub fn set_notifications_enabled(on: bool) {
-    NOTIFICATIONS_ENABLED.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Whether desktop notifications are currently wanted.
-pub fn notifications_enabled() -> bool {
-    NOTIFICATIONS_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 /// Send a desktop notification via notify-send (available on KDE Plasma).
-/// Silently dropped while the Settings switch is off; callers keep
-/// logging unconditionally, so nothing is lost but the popup.
+/// The Settings tab's on/off switch is applied by the caller
+/// ([`crate::session::Session`]).
 pub fn send_notification(summary: &str, body: &str) {
-    if !notifications_enabled() {
-        return;
-    }
     let _ = spawn_reaped(
         "notify-send",
         &[

@@ -11,6 +11,7 @@
 
 mod dbus_service;
 mod events;
+mod session;
 mod window_watcher;
 
 use std::path::Path;
@@ -22,6 +23,7 @@ use roccat_nyth_profile::NythDevice;
 
 use crate::dbus_service::NythDbusServer;
 use crate::events::NythEvent;
+use crate::session::{Configs, Session, SystemEffects};
 
 /// How often the main loop polls (device state, config files, window
 /// events) in ms. D-Bus dispatch no longer needs pumping: zbus drives
@@ -198,6 +200,9 @@ fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
 
 /// Run a single device session: find device, enable driver mode, read events.
 /// Returns when the device disconnects or a shutdown signal is received.
+/// All decisions are made by [`Session`]; this function only wires it to
+/// the reader threads, the window poller, the D-Bus mirror and the config
+/// files.
 fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::error::Error>> {
     // Find all Nyth hidraw nodes (sorted: interface 0/mouse first).
     let all_devices = roccat_nyth_hid::device::scan_device_paths();
@@ -215,31 +220,14 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
         info.interface_number
     );
 
-    // Enable driver mode so the device sends special events to us.
-    if let Err(e) = nyth.enable_driver_mode() {
-        log::warn!("Could not enable driver mode: {}", e);
-    }
-
-    // Read initial state.
-    let active_profile = nyth.read_active_profile().unwrap_or(0);
-    log::info!("Active profile: {}", active_profile + 1);
+    // Driver mode on, so the device sends special events to us.
+    let active_profile = session::prepare_device(&nyth);
 
     // Start D-Bus server (optional — daemon still works without it).
     let dbus = NythDbusServer::new(active_profile + 1);
 
-    // Load app-level settings and honour the desktop notification
-    // switch before any popup is attempted (the connect notice below
-    // respects it too).
-    let mut app_settings = roccat_nyth_profile::config::AppSettings::load();
-    events::set_notifications_enabled(app_settings.notifications);
-    log::info!(
-        "Desktop notifications: {}",
-        if app_settings.notifications {
-            "on"
-        } else {
-            "off"
-        }
-    );
+    let configs = Configs::load();
+    log_configs("Loaded configs", &configs);
 
     // Start event readers on ALL Nyth hidraw nodes.
     // The device may send special events on either interface, and
@@ -271,32 +259,14 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
         return Err("Could not start any event readers".into());
     }
 
-    events::send_notification(
-        "Roccat Nyth connected",
-        &format!("Profile {}", active_profile + 1),
+    let mut session = Session::new(
+        nyth,
+        SystemEffects { dbus },
+        active_profile,
+        configs,
+        roccat_nyth_profile::config::config_dir(),
     );
-
-    // Track state for notifications.
-    let mut current_profile = active_profile;
-
-    // Load application opener config.
-    let mut openers = roccat_nyth_profile::config::OpenersConfig::load();
-    log::info!(
-        "Loaded openers config from {}",
-        roccat_nyth_profile::config::openers_path().display()
-    );
-
-    // Load auto-switch config and start window poller.
-    let mut autoswitch = roccat_nyth_profile::config::AutoSwitchConfig::load();
-    log::info!(
-        "Auto-switch: {} (default profile: {:?})",
-        if autoswitch.enabled {
-            "enabled"
-        } else {
-            "disabled"
-        },
-        autoswitch.default_profile
-    );
+    session.announce();
 
     // Watch the config files for changes so edits are picked up even when
     // the D-Bus reload notification never arrives (or the daemon runs
@@ -304,52 +274,33 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     let openers_path = roccat_nyth_profile::config::openers_path();
     let autoswitch_path = roccat_nyth_profile::config::autoswitch_path();
     let settings_path = roccat_nyth_profile::config::settings_path();
-    let mut config_stamp = (
-        file_mtime(&openers_path),
-        file_mtime(&autoswitch_path),
-        file_mtime(&settings_path),
-    );
+    let config_stamp_now = || {
+        (
+            file_mtime(&openers_path),
+            file_mtime(&autoswitch_path),
+            file_mtime(&settings_path),
+        )
+    };
+    let mut config_stamp = config_stamp_now();
 
     // Install KWin watcher script (retries in background if KWin isn't ready yet).
     window_watcher::start_kwin_installer();
 
     let window_rx = window_watcher::start_window_poller();
-    let capture_request_path =
-        roccat_nyth_profile::config::config_dir().join("capture_request.txt");
-    let capture_result_path = roccat_nyth_profile::config::config_dir().join("captured_app.txt");
 
     // Main event loop.
     while running.load(Ordering::Relaxed) {
-        if let Some(ref dbus) = dbus {
-            let state = dbus.state();
-            if state.active_profile != current_profile + 1 && state.active_profile >= 1 {
-                let new_index = state.active_profile - 1;
-                log::info!(
-                    "D-Bus: external profile change notified (profile {})",
-                    state.active_profile
-                );
-                current_profile = new_index;
-                dbus.emit_profile_changed(state.active_profile);
-                events::send_notification(
-                    "Profile changed",
-                    &format!("Profile {}", state.active_profile),
-                );
-            }
+        // Profile switches and reload requests from other programs.
+        let bus_state = session.effects().dbus.as_ref().map(NythDbusServer::state);
+        if let Some(state) = bus_state {
+            session.on_bus_profile(state.active_profile);
             if state.config_reload_requested {
-                openers = roccat_nyth_profile::config::OpenersConfig::load();
-                autoswitch = roccat_nyth_profile::config::AutoSwitchConfig::load();
-                app_settings = roccat_nyth_profile::config::AppSettings::load();
-                events::set_notifications_enabled(app_settings.notifications);
-                log::info!(
-                    "Reloaded configs (auto-switch: {})",
-                    if autoswitch.enabled {
-                        "enabled"
-                    } else {
-                        "disabled"
-                    }
-                );
+                session.set_configs(Configs::load());
+                log_configs("Reloaded configs", session.configs());
             }
-            dbus.clear_reload_flags();
+            if let Some(dbus) = &session.effects().dbus {
+                dbus.clear_reload_flags();
+            }
         }
 
         // Pace for the loop. D-Bus dispatch happens on zbus's own
@@ -360,85 +311,23 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
         // Config file watch (belt and braces alongside the D-Bus nudge):
         // reload whenever a config file was written — by the GUI, a second
         // instance, or a text editor.
-        let stamp = (
-            file_mtime(&openers_path),
-            file_mtime(&autoswitch_path),
-            file_mtime(&settings_path),
-        );
+        let stamp = config_stamp_now();
         if stamp != config_stamp {
             config_stamp = stamp;
-            openers = roccat_nyth_profile::config::OpenersConfig::load();
-            autoswitch = roccat_nyth_profile::config::AutoSwitchConfig::load();
-            app_settings = roccat_nyth_profile::config::AppSettings::load();
-            events::set_notifications_enabled(app_settings.notifications);
-            log::info!(
-                "Config files changed - reloaded (auto-switch: {})",
-                if autoswitch.enabled {
-                    "enabled"
-                } else {
-                    "disabled"
-                }
-            );
+            session.set_configs(Configs::load());
+            log_configs("Config files changed - reloaded", session.configs());
         }
 
-        // ── Handle window changes from the poller ───────
+        // Window changes from the poller: capture or auto-switch.
         while let Ok(app_class) = window_rx.try_recv() {
-            // Check if the GUI requested a capture.
-            if capture_request_path.exists() {
-                // Don't capture our own windows: the GUI reports
-                // "newnyth", the Mini switcher "newnyth-mini". (The
-                // old "nyth-config" entry never matched any window;
-                // the Mini was missing, so Capture could bind our own
-                // switcher as if it were an application.)
-                if app_class != "newnyth" && app_class != "newnyth-mini" {
-                    log::info!("Captured app class: {}", app_class);
-                    let _ = std::fs::create_dir_all(roccat_nyth_profile::config::config_dir());
-                    let _ = std::fs::write(&capture_result_path, &app_class);
-                    let _ = std::fs::remove_file(&capture_request_path);
-                }
-            } else if autoswitch.enabled {
-                // Auto-switch: look up which profile this app belongs to.
-                if let Some(target) = autoswitch.profile_for_app(&app_class) {
-                    if target != current_profile {
-                        log::info!("Auto-switch: {} → profile {}", app_class, target + 1);
-                        match nyth.write_active_profile(target) {
-                            Ok(()) => {
-                                current_profile = target;
-                                if let Some(ref dbus) = dbus {
-                                    dbus.set_active_profile(target + 1);
-                                    dbus.emit_profile_changed(target + 1);
-                                }
-                            }
-                            Err(e) => log::warn!("Auto-switch failed: {}", e),
-                        }
-                    }
-                } else if let Some(default_idx) = autoswitch.default_profile
-                    && default_idx != current_profile
-                {
-                    log::trace!(
-                        "Auto-switch: {} (no match) → default profile {}",
-                        app_class,
-                        default_idx + 1
-                    );
-                    match nyth.write_active_profile(default_idx) {
-                        Ok(()) => {
-                            current_profile = default_idx;
-                            if let Some(ref dbus) = dbus {
-                                dbus.set_active_profile(default_idx + 1);
-                                dbus.emit_profile_changed(default_idx + 1);
-                            }
-                        }
-                        Err(e) => log::warn!("Auto-switch default failed: {}", e),
-                    }
-                }
-            }
+            session.on_window(&app_class);
         }
 
         // Drain all pending events from the reader thread.
         loop {
             match event_rx.try_recv() {
                 Ok(event) => {
-                    handle_event(&event, &nyth, &dbus, &mut current_profile, &openers);
+                    session.handle_event(&event);
 
                     if matches!(event, NythEvent::Disconnected) {
                         log::info!("Device disconnected");
@@ -458,168 +347,21 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     window_watcher::unload_kwin_script();
 
     // Disable driver mode on shutdown if we still have the device.
-    if let Err(e) = nyth.disable_driver_mode() {
-        log::debug!("Could not disable driver mode on shutdown: {}", e);
-    }
+    session.shutdown();
 
     Ok(())
 }
 
-/// Process a single event from the hardware.
-fn handle_event(
-    event: &NythEvent,
-    nyth: &NythDevice,
-    dbus: &Option<NythDbusServer>,
-    current_profile: &mut u8,
-    openers: &roccat_nyth_profile::config::OpenersConfig,
-) {
-    match event {
-        NythEvent::ProfileChanged { profile_index } => {
-            *current_profile = *profile_index;
-            let number = profile_index + 1;
-            log::info!("Profile changed to {}", number);
-
-            if let Some(dbus) = dbus {
-                // Keep the D-Bus mirror of the active profile in sync. Without
-                // this the main loop's stale-state check below reads the old
-                // number, mistakes it for an external change, and reverts
-                // current_profile, so later decisions use the wrong profile.
-                dbus.set_active_profile(number);
-                dbus.emit_profile_changed(number);
-            }
-
-            events::send_notification("Profile changed", &format!("Profile {number}"));
-        }
-
-        NythEvent::CpiChanged { cpi_index } => {
-            let cpi_str = match nyth.read_profile_settings(*current_profile) {
-                Ok(settings) => {
-                    let cpi = settings.cpi_level(*cpi_index as usize);
-                    format!("{cpi} DPI (level {})", cpi_index + 1)
-                }
-                Err(_) => format!("Level {}", cpi_index + 1),
-            };
-
-            log::info!("CPI changed: {}", cpi_str);
-            events::send_notification("CPI changed", &cpi_str);
-        }
-
-        NythEvent::SensitivityChanged { x, y } => {
-            log::info!("Sensitivity changed: X={x} Y={y}");
-            events::send_notification("Sensitivity changed", &format!("X={x} Y={y}"));
-        }
-
-        NythEvent::WindowsAction { subtype } => {
-            if let Some(xdg_dir) = events::xdg_folder_for_windows_subtype(*subtype) {
-                events::open_xdg_folder(xdg_dir);
-            } else {
-                log::debug!("Unsupported Windows action subtype: {:#04x}", subtype);
-            }
-        }
-
-        NythEvent::OpenDriver => {
-            log::info!("Open driver/config requested");
-            // No nythctl fallback: run with no arguments it only prints
-            // help, which nobody asked for. Warn honestly instead.
-            if let Err(e) = events::launch_app("newnyth", &[]) {
-                log::warn!("Could not open the NewNyth GUI: {e}");
-            }
-        }
-
-        NythEvent::OpenApplication { button_index } => {
-            if let Some(command) = openers.get(*current_profile, *button_index) {
-                log::info!(
-                    "Launching application for button {}: {}",
-                    button_index,
-                    command
-                );
-                // Split command into program + args (shell-style).
-                let parts: Vec<&str> = command.split_whitespace().collect();
-                if let Some((program, args)) = parts.split_first() {
-                    match events::launch_app(program, args) {
-                        Ok(_) => {}
-                        Err(e) => {
-                            log::warn!("Failed to launch '{}': {}", command, e);
-                            events::send_notification(
-                                "Launch failed",
-                                &format!("Could not run: {command}"),
-                            );
-                        }
-                    }
-                }
-            } else {
-                log::info!(
-                    "Open application for button {} - no command configured (profile {})",
-                    button_index,
-                    *current_profile + 1
-                );
-            }
-        }
-
-        NythEvent::TimerStart { button_index } => {
-            log::info!("Timer start for button index {}", button_index);
-            events::send_notification("Timer started", "");
-        }
-
-        NythEvent::TimerStop => {
-            log::info!("Timer stop");
-            events::send_notification("Timer stopped", "");
-        }
-
-        NythEvent::EasyShift {
-            button_index,
-            action,
-        } => {
-            let action_str = if *action == 0 { "press" } else { "release" };
-            log::trace!("EasyShift button {} {}", button_index, action_str);
-        }
-
-        NythEvent::Multimedia { action } => {
-            events::simulate_media_key(*action);
-        }
-
-        NythEvent::OpenAction {
-            subtype,
-            button_index,
-        } => {
-            log::info!(
-                "Open action subtype={:#04x} button={}",
-                subtype,
-                button_index
-            );
-            // The original protocol can also store document, folder and
-            // website shortcuts in profile data; NewNyth neither reads
-            // nor configures those, so these events are logged and
-            // ignored.
-        }
-
-        NythEvent::Tcu => {
-            log::debug!("TCU calibration event");
-            // Forward this single event to the config GUI while its
-            // calibration wizard holds a watch request (file handshake,
-            // same pattern as the window-capture request above). The
-            // daemon owns the event endpoints, the GUI cannot listen.
-            forward_tcu_event(&roccat_nyth_profile::config::config_dir());
-        }
-
-        NythEvent::Disconnected => {
-            events::send_notification("Roccat Nyth", "Device disconnected");
-        }
-    }
-}
-
-/// One-shot watch handshake for the calibration wizard: consumes a
-/// pending watch request and leaves the event file behind for the GUI
-/// to pick up. Events without a waiting watcher are dropped. Split out
-/// of [`handle_event`] so tests can run it against a temporary dir.
-fn forward_tcu_event(dir: &std::path::Path) {
-    let watch = dir.join("tcu_watch.txt");
-    if watch.exists() {
-        let _ = std::fs::remove_file(&watch);
-        if let Err(e) = std::fs::write(dir.join("tcu_event.txt"), "1") {
-            log::warn!("Could not write TCU event result file: {}", e);
-        }
-    }
+/// Log the parts of the configs that change the daemon's behaviour.
+fn log_configs(what: &str, configs: &Configs) {
+    let on_off = |b: bool| if b { "on" } else { "off" };
+    log::info!(
+        "{} (auto-switch: {}, default profile: {:?}, notifications: {})",
+        what,
+        on_off(configs.autoswitch.enabled),
+        configs.autoswitch.default_profile,
+        on_off(configs.settings.notifications)
+    );
 }
 
 /// Set up SIGINT/SIGTERM handler using a simple pipe-based approach.
@@ -652,36 +394,7 @@ extern "C" fn handle_signal(_sig: i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{acquire_instance_lock, forward_tcu_event};
-
-    #[test]
-    fn tcu_forward_is_one_shot() {
-        // Unique dir per test process so parallel tests don't collide.
-        let dir =
-            std::env::temp_dir().join(format!("newnyth-tcu-forward-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let watch = dir.join("tcu_watch.txt");
-        let event = dir.join("tcu_event.txt");
-        let _ = std::fs::remove_file(&watch);
-        let _ = std::fs::remove_file(&event);
-
-        // No armed watch: the event is dropped silently.
-        forward_tcu_event(&dir);
-        assert!(!event.exists());
-
-        // Armed watch: forwards once and consumes the request.
-        std::fs::write(&watch, "1").unwrap();
-        forward_tcu_event(&dir);
-        assert!(!watch.exists(), "watch request must be consumed");
-        assert_eq!(std::fs::read_to_string(&event).unwrap(), "1");
-
-        // One-shot: a second event without a new request is dropped.
-        std::fs::remove_file(&event).unwrap();
-        forward_tcu_event(&dir);
-        assert!(!event.exists());
-
-        let _ = std::fs::remove_dir(&dir);
-    }
+    use super::acquire_instance_lock;
 
     #[test]
     fn instance_lock_rejects_second_holder() {
