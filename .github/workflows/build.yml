@@ -58,6 +58,12 @@ jobs:
       - name: Run tests
         run: cargo test --release --locked --workspace
 
+      # Debug builds keep debug_assert! and integer overflow checks, which
+      # release builds compile out. A dependency's debug_assert once broke
+      # the layout suite on every debug run while this job stayed green.
+      - name: Run tests (debug assertions)
+        run: cargo test --locked --workspace
+
       - name: Clippy
         run: cargo clippy --release --locked --workspace --all-targets -- -D warnings
 
