@@ -23,6 +23,11 @@ const UBUNTU_BOLD: &[u8] = include_bytes!("../../../assets/fonts/Ubuntu-Bold.ttf
 pub const ACCENT: egui::Color32 = egui::Color32::from_rgb(0x4d, 0xb8, 0xe8);
 const ACCENT_DIM: egui::Color32 = egui::Color32::from_rgb(0x2e, 0x6f, 0x8e);
 
+/// Card body a step above the page (Auto-switch profile cards).
+const LIFTED: egui::Color32 = egui::Color32::from_rgb(0x21, 0x24, 0x28);
+/// Header strip a step above [`LIFTED`].
+const LIFTED_HEADER: egui::Color32 = egui::Color32::from_rgb(0x2a, 0x2f, 0x35);
+
 /// Panel / card surface (charcoal).
 const SURFACE: egui::Color32 = egui::Color32::from_rgb(0x1b, 0x1d, 0x20);
 /// Deepest background (canvas behind cards, text edit fields).
@@ -148,7 +153,61 @@ pub fn card<R>(
     title: &str,
     add_body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
-    card_inner(ui, title, title, None, None, None, add_body)
+    card_inner(
+        ui,
+        title,
+        title,
+        &CardLook::default(),
+        None,
+        None,
+        None,
+        add_body,
+    )
+}
+
+/// How a card is painted. The default is the flat Swarm card every tab
+/// uses; the Auto-switch profile cards use [`CardLook::lifted`].
+#[derive(Clone, Copy, Debug)]
+pub struct CardLook {
+    /// Corner radius of the whole card (the header strip follows it).
+    pub corner: u8,
+    pub body: egui::Color32,
+    pub header: egui::Color32,
+    pub stroke: egui::Stroke,
+    /// A thin rule along the top edge of the header, if any.
+    pub top_rule: Option<egui::Color32>,
+}
+
+impl CardLook {
+    /// The Auto-switch profile cards: a body and header a step above the
+    /// page, rounded corners and a thin rule along the top. `highlight`
+    /// (the profile active on the mouse) swaps the hairline border and
+    /// the dim rule for the accent colour.
+    pub fn lifted(highlight: bool) -> Self {
+        Self {
+            corner: 6,
+            body: LIFTED,
+            header: LIFTED_HEADER,
+            stroke: if highlight {
+                egui::Stroke::new(1.5, ACCENT)
+            } else {
+                egui::Stroke::new(1.0, EDGE)
+            },
+            top_rule: Some(if highlight { ACCENT } else { ACCENT_DIM }),
+        }
+    }
+}
+
+impl Default for CardLook {
+    fn default() -> Self {
+        Self {
+            corner: 0,
+            body: SURFACE,
+            header: HEADER,
+            stroke: egui::Stroke::new(1.0, EDGE),
+            top_rule: None,
+        }
+    }
 }
 
 /// Body inset of [`card`] (the body [`egui::Frame`]'s inner margin).
@@ -229,6 +288,7 @@ pub fn accent_rule(ui: &mut egui::Ui) {
 pub fn card_with_header_and_actions<R>(
     ui: &mut egui::Ui,
     id: &str,
+    look: &CardLook,
     header_left: &mut dyn FnMut(&mut egui::Ui),
     header: &mut dyn FnMut(&mut egui::Ui),
     header_actions: &mut dyn FnMut(&mut egui::Ui),
@@ -238,6 +298,7 @@ pub fn card_with_header_and_actions<R>(
         ui,
         id,
         "",
+        look,
         Some(header_left),
         Some(header),
         Some(header_actions),
@@ -245,18 +306,21 @@ pub fn card_with_header_and_actions<R>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn card_inner<R>(
     ui: &mut egui::Ui,
     id: &str,
     title: &str,
+    look: &CardLook,
     mut header_left: Option<&mut dyn FnMut(&mut egui::Ui)>,
     mut header: Option<&mut dyn FnMut(&mut egui::Ui)>,
     mut header_actions: Option<&mut dyn FnMut(&mut egui::Ui)>,
     add_body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
     egui::Frame::new()
-        .fill(SURFACE)
-        .stroke(egui::Stroke::new(1.0, EDGE))
+        .fill(look.body)
+        .stroke(look.stroke)
+        .corner_radius(look.corner)
         .inner_margin(0.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -277,7 +341,17 @@ fn card_inner<R>(
                 ),
             );
             ui.allocate_space(strip.size());
-            ui.painter().rect_filled(strip, 0.0, HEADER);
+            let top_corners = egui::CornerRadius {
+                nw: look.corner,
+                ne: look.corner,
+                sw: 0,
+                se: 0,
+            };
+            ui.painter().rect_filled(strip, top_corners, look.header);
+            if let Some(rule) = look.top_rule {
+                let bar = egui::Rect::from_min_size(strip.min, egui::vec2(strip.width(), 3.0));
+                ui.painter().rect_filled(bar, top_corners, rule);
+            }
 
             // Reserve bands on both ends when the header carries widgets.
             let left_w = if header_left.is_some() {
@@ -881,6 +955,7 @@ mod layout_tests {
             card_with_header_and_actions(
                 ui,
                 "mp0",
+                &CardLook::default(),
                 &mut |ui| {
                     let _ = ui.small_button("rename");
                 },
