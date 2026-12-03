@@ -188,14 +188,19 @@ impl NythConfigApp {
             move || wake_ctx.request_repaint(),
         );
         worker.submit(Job::Load, Then::Loaded { initial: true });
+        Self::build(DeviceState::disconnected(), worker, true)
+    }
 
+    /// The window around `state`, with `worker` doing its device I/O.
+    /// `loading` means a [`Job::Load`] is already in flight.
+    fn build(state: DeviceState, worker: Worker<Then>, loading: bool) -> Self {
         Self {
             pending_settings: None,
             pending_buttons: None,
-            state: DeviceState::disconnected(),
+            state,
             worker,
-            user_jobs: 1,
-            loading: true,
+            user_jobs: usize::from(loading),
+            loading,
             quit_when_idle: false,
             selected_profile: 0,
             section: Section::Settings,
@@ -610,6 +615,14 @@ impl NythConfigApp {
 
 impl eframe::App for NythConfigApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl NythConfigApp {
+    /// One frame of the whole window. Split from [`eframe::App::ui`] so
+    /// tests can drive it without an eframe frame.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         // Panels below need `ui` mutably, so grab a cheap context handle up
         // front (Context is an Arc internally; cloning is cheap).
         let ctx = ui.ctx().clone();
@@ -2984,3 +2997,6 @@ mod tests {
         assert_eq!(out.chars().count(), 21);
     }
 }
+
+#[cfg(test)]
+mod preview;
