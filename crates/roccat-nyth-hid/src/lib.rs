@@ -12,6 +12,11 @@
 //!   ioctl wrappers, the select/check-write handshake, and typed read/write
 //!   helpers.
 //!
+//! - **Transport seam** ([`transport`]): the [`transport::Transport`] trait
+//!   the protocol code is written against. [`hidraw::HidrawDevice`] is the
+//!   real implementation; the `mock` feature adds `mock::MockNyth`, a
+//!   simulated mouse for hardware-free tests.
+//!
 //! - **Device discovery** ([`device`]) — scans `/sys/class/hidraw` for
 //!   connected Nyth mice by USB vendor/product ID. No libudev dependency.
 //!
@@ -41,3 +46,7 @@ pub mod display;
 pub mod error;
 pub mod hidraw;
 pub mod protocol;
+pub mod transport;
+
+#[cfg(any(test, feature = "mock"))]
+pub mod mock;

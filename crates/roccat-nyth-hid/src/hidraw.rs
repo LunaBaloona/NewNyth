@@ -9,6 +9,7 @@ use std::os::unix::io::AsRawFd;
 
 use crate::error::{ControlStatus, Error, Result};
 use crate::protocol::{ControlReport, ReportId};
+use crate::transport::Transport;
 
 // ─── ioctl definitions ──────────────────────────────────────────────
 //
@@ -225,6 +226,26 @@ impl Drop for DeviceGuard<'_> {
     }
 }
 
+impl Transport for HidrawDevice {
+    type Guard<'a> = DeviceGuard<'a>;
+
+    fn path(&self) -> &str {
+        HidrawDevice::path(self)
+    }
+
+    fn lock(&self) -> Result<DeviceGuard<'_>> {
+        HidrawDevice::lock(self)
+    }
+
+    fn read_feature_report(&self, report_id: u8, buf: &mut [u8]) -> Result<()> {
+        HidrawDevice::read_feature_report(self, report_id, buf)
+    }
+
+    fn write_feature_report(&self, buf: &[u8]) -> Result<()> {
+        HidrawDevice::write_feature_report(self, buf)
+    }
+}
+
 // ─── Control register helpers ───────────────────────────────────────
 
 /// Poll the device control register until the write is acknowledged.
@@ -242,28 +263,34 @@ impl Drop for DeviceGuard<'_> {
 /// `Error::BusyTimeout` is returned and callers surface the failure.
 /// Real devices clear BUSY within a few hundred milliseconds; the whole
 /// budget exists for the pathological case of a half-hung device.
-pub fn check_write(dev: &HidrawDevice, init_wait_ms: u64, busy_wait_ms: u64) -> Result<()> {
+pub fn check_write<T: Transport + ?Sized>(
+    dev: &T,
+    init_wait_ms: u64,
+    busy_wait_ms: u64,
+) -> Result<()> {
     /// Maximum wall time spent waiting for a busy device before giving up.
     const BUSY_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
-    std::thread::sleep(std::time::Duration::from_millis(init_wait_ms));
+    dev.sleep(std::time::Duration::from_millis(init_wait_ms));
 
-    let started = std::time::Instant::now();
+    let started = dev.now();
     let mut increasing_wait = busy_wait_ms;
     loop {
-        let buf = dev.read_report::<3>(ReportId::Control as u8)?;
+        let mut buf = [0u8; 3];
+        dev.read_feature_report(ReportId::Control as u8, &mut buf)?;
         let status = ControlStatus::from_byte(buf[1]);
 
         match status {
             ControlStatus::Ok => return Ok(()),
             ControlStatus::Busy => {
                 let wait = std::time::Duration::from_millis(increasing_wait);
-                if started.elapsed() + wait >= BUSY_BUDGET {
+                let elapsed = dev.now().saturating_duration_since(started);
+                if elapsed + wait >= BUSY_BUDGET {
                     return Err(Error::BusyTimeout {
-                        waited_ms: started.elapsed().as_millis() as u64,
+                        waited_ms: elapsed.as_millis() as u64,
                     });
                 }
-                std::thread::sleep(wait);
+                dev.sleep(wait);
                 increasing_wait += busy_wait_ms;
             }
             other => return Err(Error::DeviceStatus(other)),
@@ -278,7 +305,12 @@ pub fn check_write(dev: &HidrawDevice, init_wait_ms: u64, busy_wait_ms: u64) -> 
 ///
 /// Locking: select + the read it arms must be atomic with respect to
 /// other processes. Hold a [`DeviceGuard`] across both steps.
-pub fn select(dev: &HidrawDevice, profile_index: u8, data_index: u8, request: u8) -> Result<()> {
+pub fn select<T: Transport + ?Sized>(
+    dev: &T,
+    profile_index: u8,
+    data_index: u8,
+    request: u8,
+) -> Result<()> {
     let report = ControlReport {
         report_id: ReportId::Control as u8,
         value: data_index | profile_index,
@@ -293,7 +325,7 @@ pub fn select(dev: &HidrawDevice, profile_index: u8, data_index: u8, request: u8
 ///
 /// This is the standard Nyth write-then-verify pattern from the
 /// original `nyth_device_write()`.
-pub fn write_checked(dev: &HidrawDevice, buf: &[u8]) -> Result<()> {
+pub fn write_checked<T: Transport + ?Sized>(dev: &T, buf: &[u8]) -> Result<()> {
     dev.write_feature_report(buf)?;
     check_write(dev, 150, 200)
 }
@@ -305,15 +337,18 @@ pub fn write_checked(dev: &HidrawDevice, buf: &[u8]) -> Result<()> {
 /// This handles the select-then-read pattern for reports that require
 /// it (profile settings, profile buttons), and direct reads for
 /// reports that don't (profile, info, device state).
-pub fn read_struct<T: bytemuck::Pod>(dev: &HidrawDevice, report_id: ReportId) -> Result<T> {
-    let size = std::mem::size_of::<T>();
+pub fn read_struct<R: bytemuck::Pod>(
+    dev: &(impl Transport + ?Sized),
+    report_id: ReportId,
+) -> Result<R> {
+    let size = std::mem::size_of::<R>();
     let mut buf = vec![0u8; size];
     dev.read_feature_report(report_id as u8, &mut buf)?;
     Ok(*bytemuck::from_bytes(&buf))
 }
 
 /// Write a typed report struct to the device with check-write.
-pub fn write_struct<T: bytemuck::Pod>(dev: &HidrawDevice, data: &T) -> Result<()> {
+pub fn write_struct<R: bytemuck::Pod>(dev: &(impl Transport + ?Sized), data: &R) -> Result<()> {
     write_checked(dev, bytemuck::bytes_of(data))
 }
 
