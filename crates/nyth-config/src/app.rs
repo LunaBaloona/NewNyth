@@ -5,6 +5,7 @@ use eframe::egui;
 use roccat_nyth_hid::display;
 use roccat_nyth_hid::protocol::*;
 
+use crate::device::{Job, Outcome, TcuOp, Worker};
 use crate::state::{ASSIGNABLE_BUTTON_TYPES, DeviceState, HID_KEYS, hid_key_name};
 
 /// Flat-vector Nyth illustrations with the button numbering baked in, used
@@ -57,6 +58,11 @@ enum TcuWizardStage {
     Keep {
         started: std::time::Instant,
     },
+    /// A handshake step is on its way to the mouse; buttons wait for it.
+    Working {
+        op: TcuOp,
+        label: &'static str,
+    },
     /// Terminal page shown before the window closes.
     Done {
         message: String,
@@ -77,8 +83,57 @@ struct DcuKeep {
     started: std::time::Instant,
 }
 
+/// What a save chain does once every pending edit is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum After {
+    /// Answer to the switch guard: move to this profile.
+    Switch(u8),
+    /// Answer to the close guard: quit.
+    Quit,
+}
+
+/// Tag on each device job: what the window does with its outcome.
+enum Then {
+    Loaded {
+        initial: bool,
+    },
+    /// The 1 Hz active-profile poll. Background: never shown as busy.
+    Poll,
+    Activated,
+    /// `sent` is the edit buffer as submitted; `chain` continues a
+    /// save-everything sequence.
+    Settings {
+        sent: ProfileSettings,
+        chain: Option<After>,
+    },
+    Buttons {
+        sent: ProfileButtons,
+        chain: Option<After>,
+    },
+    TcuOff,
+    TcuStarted,
+    TcuAccepted,
+    TcuDiscarded {
+        why: &'static str,
+    },
+    TcuTimedOut,
+    TcuAbandoned,
+    DcuSet,
+    DcuReverted,
+}
+
 pub struct NythConfigApp {
     state: DeviceState,
+    /// The device thread; every read and write of the mouse goes there.
+    worker: Worker<Then>,
+    /// Jobs in flight that the user is waiting for (everything but the
+    /// poll). Device controls are disabled while it is non-zero.
+    user_jobs: usize,
+    /// The first read of the mouse has not come back yet.
+    loading: bool,
+    /// The window was closed while a device job was in flight; close once
+    /// the worker is idle, so no write is cut off half way.
+    quit_when_idle: bool,
     selected_profile: u8,
     section: Section,
     auto_apply_profile: bool,
@@ -124,25 +179,25 @@ impl NythConfigApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         crate::theme::apply(&cc.egui_ctx);
 
-        let state = DeviceState::load_from_device();
-        let selected = state.active_profile;
-        let profile_name_buf: [String; NYTH_PROFILE_NUM as usize] = std::array::from_fn(|i| {
-            state
-                .profile_names
-                .get(i as u8)
-                .unwrap_or_default()
-                .to_string()
-        });
-        let profile = state
-            .profiles
-            .get(selected as usize)
-            .and_then(|p| p.as_ref());
+        // The first read runs on the device thread too: the window opens
+        // at once and shows "Reading the mouse" until it is back.
+        let wake_ctx = cc.egui_ctx.clone();
+        let mut worker = Worker::spawn(
+            roccat_nyth_profile::NythDevice::open_first,
+            crate::state::notify_daemon_profile_changed,
+            move || wake_ctx.request_repaint(),
+        );
+        worker.submit(Job::Load, Then::Loaded { initial: true });
 
         Self {
-            pending_settings: profile.map(|p| p.settings),
-            pending_buttons: profile.map(|p| p.buttons),
-            state,
-            selected_profile: selected,
+            pending_settings: None,
+            pending_buttons: None,
+            state: DeviceState::disconnected(),
+            worker,
+            user_jobs: 1,
+            loading: true,
+            quit_when_idle: false,
+            selected_profile: 0,
             section: Section::Settings,
             auto_apply_profile: true,
             status_message: None,
@@ -151,7 +206,7 @@ impl NythConfigApp {
             selected_button: None,
             opener_edit_buf: String::new(),
             autoswitch_dirty: false,
-            profile_name_buf,
+            profile_name_buf: Default::default(),
             capturing_for: None,
             tcu_wizard: None,
             dcu_keep: None,
@@ -225,18 +280,31 @@ impl NythConfigApp {
         self.status_message = Some((msg.into(), ctx.input(|i| i.time)));
     }
 
-    fn reload_device(&mut self, ctx: &egui::Context) {
-        self.state = DeviceState::load_from_device();
-        self.load_pending_from_profile();
-        self.profile_name_buf = std::array::from_fn(|i| {
-            self.state
-                .profile_names
-                .get(i as u8)
-                .unwrap_or_default()
-                .to_string()
-        });
-        if self.state.connected {
-            self.set_status("Device data reloaded", ctx);
+    /// Re-read everything from the mouse (header Refresh).
+    fn reload_device(&mut self) {
+        self.submit(Job::Load, Then::Loaded { initial: false });
+    }
+
+    /// Hand a job to the device thread.
+    fn submit(&mut self, job: Job, then: Then) {
+        if !matches!(then, Then::Poll) {
+            self.user_jobs += 1;
+        }
+        self.worker.submit(job, then);
+    }
+
+    /// A device job the user is waiting for is in flight.
+    fn busy(&self) -> bool {
+        self.user_jobs > 0
+    }
+
+    /// Collect finished device jobs (top of every frame).
+    fn drain_outcomes(&mut self, ctx: &egui::Context) {
+        while let Some((then, outcome)) = self.worker.try_recv() {
+            if !matches!(then, Then::Poll) {
+                self.user_jobs = self.user_jobs.saturating_sub(1);
+            }
+            self.on_outcome(then, outcome, ctx);
         }
     }
 
@@ -254,66 +322,45 @@ impl NythConfigApp {
         self.opener_edit_buf.clear();
     }
 
-    /// Write pending settings to the device. Returns false on failure
-    /// (status bar shows why) so the unsaved-edit guard can keep its
-    /// dialog open instead of silently losing the edit.
-    fn apply_settings(&mut self, ctx: &egui::Context) -> bool {
-        let Some(ref mut settings) = self.pending_settings else {
-            return true;
+    /// Send the viewed profile's pending settings to the device. The
+    /// outcome clears the dirty flag (see [`Then::Settings`]); on failure
+    /// the status bar shows why and the edit stays pending.
+    fn submit_settings(&mut self, chain: Option<After>) {
+        let Some(settings) = self.pending_settings else {
+            return;
         };
-        match self
-            .state
-            .apply_profile_settings(self.selected_profile, settings)
-        {
-            Ok(()) => {
-                self.settings_dirty = false;
-                if let Some(ref mut p) = self.state.profiles[self.selected_profile as usize] {
-                    p.settings = *settings;
-                }
-                self.set_status(
-                    format!("Profile {} settings saved", self.selected_profile + 1),
-                    ctx,
-                );
-                true
-            }
-            Err(e) => {
-                self.set_status(format!("Error: {}", e), ctx);
-                false
-            }
-        }
+        let index = self.selected_profile;
+        self.submit(
+            Job::WriteSettings {
+                index,
+                settings,
+                reactivate: index == self.state.active_profile,
+            },
+            Then::Settings {
+                sent: settings,
+                chain,
+            },
+        );
     }
 
-    /// Write pending button mappings (and the openers file) to the
-    /// device. False on failure; see `apply_settings`.
-    fn apply_buttons(&mut self, ctx: &egui::Context) -> bool {
-        if let Some(ref mut buttons) = self.pending_buttons {
-            match self
-                .state
-                .apply_profile_buttons(self.selected_profile, buttons)
-            {
-                Ok(()) => {
-                    self.buttons_dirty = false;
-                    if let Some(ref mut p) = self.state.profiles[self.selected_profile as usize] {
-                        p.buttons = *buttons;
-                    }
-                    // Also save the openers config for any Open Application buttons.
-                    if let Err(e) = self.state.save_openers() {
-                        log::warn!("Could not save openers config: {}", e);
-                    }
-                    self.set_status(
-                        format!("Profile {} buttons saved", self.selected_profile + 1),
-                        ctx,
-                    );
-                    true
-                }
-                Err(e) => {
-                    self.set_status(format!("Error: {}", e), ctx);
-                    false
-                }
-            }
-        } else {
-            true
-        }
+    /// Send the viewed profile's pending button mappings (the openers
+    /// file is saved once the write succeeds). See `submit_settings`.
+    fn submit_buttons(&mut self, chain: Option<After>) {
+        let Some(buttons) = self.pending_buttons else {
+            return;
+        };
+        let index = self.selected_profile;
+        self.submit(
+            Job::WriteButtons {
+                index,
+                buttons,
+                reactivate: index == self.state.active_profile,
+            },
+            Then::Buttons {
+                sent: buttons,
+                chain,
+            },
+        );
     }
 
     /// True while any panel holds edits that have not been saved.
@@ -321,13 +368,20 @@ impl NythConfigApp {
         self.settings_dirty || self.buttons_dirty || self.autoswitch_dirty
     }
 
-    /// Flush every pending edit: the viewed profile's settings and
-    /// buttons to the device, plus the auto-switch config file (with
-    /// the usual daemon nudge). Returns false if anything failed, so
-    /// callers keep their guard dialog open rather than lose work.
-    fn save_all_pending(&mut self, ctx: &egui::Context) -> bool {
-        let mut ok = self.apply_settings(ctx);
-        ok = self.apply_buttons(ctx) && ok;
+    /// One step of "save everything, then `after`": writes the viewed
+    /// profile's settings, then its buttons (each step continues from its
+    /// outcome), then the auto-switch config file, then runs `after`. A
+    /// failed step stops the chain with the error in the status bar, so
+    /// the guard dialog stays open and nothing is lost.
+    fn save_step(&mut self, after: After, ctx: &egui::Context) {
+        if self.settings_dirty && self.pending_settings.is_some() {
+            self.submit_settings(Some(after));
+            return;
+        }
+        if self.buttons_dirty && self.pending_buttons.is_some() {
+            self.submit_buttons(Some(after));
+            return;
+        }
         if self.autoswitch_dirty {
             match self.state.save_autoswitch() {
                 Ok(()) => {
@@ -340,52 +394,214 @@ impl NythConfigApp {
                 }
                 Err(e) => {
                     self.set_status(format!("Error: {}", e), ctx);
-                    ok = false;
+                    return;
                 }
             }
         }
-        ok
+        // Only finish what the user still wants: the guard dialog may have
+        // been cancelled while the writes were running.
+        match after {
+            After::Switch(target) if self.switch_prompt == Some(target) => {
+                self.perform_profile_switch(target);
+            }
+            After::Quit if self.close_prompt => {
+                self.close_prompt = false;
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            _ => {}
+        }
     }
 
-    fn activate_profile_on_device(&mut self, index: u8, ctx: &egui::Context) {
-        match self.state.apply_active_profile(index) {
-            Ok(()) => {
-                self.state.active_profile = index;
-                self.set_status(format!("Switched to profile {}", index + 1), ctx);
-            }
-            Err(e) => self.set_status(format!("Error: {}", e), ctx),
-        }
+    fn activate_profile_on_device(&mut self, index: u8) {
+        self.submit(Job::Activate(index), Then::Activated);
     }
 
     /// Re-read the active-profile byte so the sidebar indicator follows
     /// changes made elsewhere — the daemon's auto-switch flips the profile
     /// on the device, and without this the GUI would keep highlighting
-    /// whichever profile was active when it started. Throttled to 1 Hz.
-    ///
-    /// When the device moved on by itself, the viewed profile follows it
-    /// (like the mini window), so the coloured highlight tracks the device.
-    /// Unsaved edits in the current view block the follow until they are
-    /// saved or discarded.
+    /// whichever profile was active when it started. Throttled to 1 Hz,
+    /// and skipped while other device work is queued.
     fn poll_active_profile(&mut self) {
-        if self.last_profile_poll.elapsed() < std::time::Duration::from_secs(1) {
+        if self.last_profile_poll.elapsed() < std::time::Duration::from_secs(1)
+            || self.worker.in_flight() > 0
+        {
             return;
         }
         self.last_profile_poll = std::time::Instant::now();
-        match self.state.read_active_profile() {
-            Ok(profile) => {
-                if profile == self.state.active_profile {
-                    return;
+        self.submit(Job::PollActiveProfile, Then::Poll);
+    }
+
+    /// The poll came back. When the device moved on by itself, the viewed
+    /// profile follows it (like the mini window), so the coloured
+    /// highlight tracks the device. Unsaved edits in the current view
+    /// block the follow until they are saved or discarded.
+    fn on_polled_profile(&mut self, profile: u8) {
+        if profile == self.state.active_profile {
+            return;
+        }
+        self.state.active_profile = profile;
+        if !self.settings_dirty && !self.buttons_dirty && self.selected_profile != profile {
+            self.selected_profile = profile;
+            // The sidebar's own change detection can no longer
+            // see the jump (prev is already updated), so load
+            // the newly viewed profile's data here.
+            self.load_pending_from_profile();
+        }
+    }
+
+    /// Act on one finished device job.
+    fn on_outcome(&mut self, then: Then, outcome: Outcome, ctx: &egui::Context) {
+        match (then, outcome) {
+            (Then::Loaded { initial }, Outcome::Loaded(result)) => {
+                self.loading = false;
+                self.state = match result {
+                    Ok(snapshot) => DeviceState::from_snapshot(snapshot),
+                    Err(e) => DeviceState::not_found(e),
+                };
+                if initial {
+                    self.selected_profile = self.state.active_profile;
                 }
-                self.state.active_profile = profile;
-                if !self.settings_dirty && !self.buttons_dirty && self.selected_profile != profile {
-                    self.selected_profile = profile;
-                    // The sidebar's own change detection can no longer
-                    // see the jump (prev is already updated), so load
-                    // the newly viewed profile's data here.
-                    self.load_pending_from_profile();
+                self.load_pending_from_profile();
+                self.profile_name_buf = std::array::from_fn(|i| {
+                    self.state
+                        .profile_names
+                        .get(i as u8)
+                        .unwrap_or_default()
+                        .to_string()
+                });
+                if !initial && self.state.connected {
+                    self.set_status("Device data reloaded", ctx);
                 }
             }
-            Err(e) => log::debug!("Active-profile poll failed: {e}"),
+
+            (Then::Poll, Outcome::ActiveProfile(result)) => match result {
+                Ok(profile) => self.on_polled_profile(profile),
+                Err(e) => log::debug!("Active-profile poll failed: {e}"),
+            },
+
+            (Then::Activated, Outcome::Activated { index, result }) => match result {
+                Ok(()) => {
+                    self.state.active_profile = index;
+                    self.set_status(format!("Switched to profile {}", index + 1), ctx);
+                }
+                Err(e) => self.set_status(format!("Error: {}", e), ctx),
+            },
+
+            (
+                Then::Settings { sent, chain },
+                Outcome::SettingsWritten {
+                    index,
+                    settings,
+                    result,
+                },
+            ) => match result {
+                Ok(()) => {
+                    if let Some(Some(p)) = self.state.profiles.get_mut(index as usize) {
+                        p.settings = settings;
+                    }
+                    // Edits made while the write ran stay pending.
+                    let unchanged = self
+                        .pending_settings
+                        .is_some_and(|p| bytemuck::bytes_of(&p) == bytemuck::bytes_of(&sent));
+                    if index == self.selected_profile && unchanged {
+                        self.pending_settings = Some(settings);
+                        self.settings_dirty = false;
+                    }
+                    self.set_status(format!("Profile {} settings saved", index + 1), ctx);
+                    if let Some(after) = chain {
+                        self.save_step(after, ctx);
+                    }
+                }
+                Err(e) => self.set_status(format!("Error: {}", e), ctx),
+            },
+
+            (
+                Then::Buttons { sent, chain },
+                Outcome::ButtonsWritten {
+                    index,
+                    buttons,
+                    result,
+                },
+            ) => match result {
+                Ok(()) => {
+                    if let Some(Some(p)) = self.state.profiles.get_mut(index as usize) {
+                        p.buttons = buttons;
+                    }
+                    let unchanged = self
+                        .pending_buttons
+                        .is_some_and(|p| bytemuck::bytes_of(&p) == bytemuck::bytes_of(&sent));
+                    if index == self.selected_profile && unchanged {
+                        self.pending_buttons = Some(buttons);
+                        self.buttons_dirty = false;
+                    }
+                    // Also save the openers config for any Open Application buttons.
+                    if let Err(e) = self.state.save_openers() {
+                        log::warn!("Could not save openers config: {}", e);
+                    }
+                    self.set_status(format!("Profile {} buttons saved", index + 1), ctx);
+                    if let Some(after) = chain {
+                        self.save_step(after, ctx);
+                    }
+                }
+                Err(e) => self.set_status(format!("Error: {}", e), ctx),
+            },
+
+            (
+                then @ (Then::TcuOff
+                | Then::TcuStarted
+                | Then::TcuAccepted
+                | Then::TcuDiscarded { .. }
+                | Then::TcuTimedOut
+                | Then::TcuAbandoned),
+                Outcome::Tcu {
+                    op,
+                    result,
+                    control_unit,
+                },
+            ) => {
+                log::debug!("TCU {op:?}: {result:?}");
+                self.state.control_unit = control_unit;
+                self.on_tcu_outcome(then, result, ctx);
+            }
+
+            (
+                then @ (Then::DcuSet | Then::DcuReverted),
+                Outcome::Distance {
+                    target,
+                    previous,
+                    written,
+                    result,
+                    control_unit,
+                },
+            ) => {
+                self.state.control_unit = control_unit;
+                let reverted = matches!(then, Then::DcuReverted);
+                match (reverted, result) {
+                    (true, Err(e)) => self.set_status(format!("Could not revert: {e}"), ctx),
+                    (false, Err(e)) => self.set_status(format!("Error: {e}"), ctx),
+                    (true, Ok(())) => {
+                        self.set_status(format!("Reverted to {}", Self::dcu_label(target)), ctx);
+                    }
+                    (false, Ok(())) => match previous {
+                        Some(previous) if written => {
+                            self.dcu_keep = Some(DcuKeep {
+                                applied: target,
+                                previous,
+                                started: std::time::Instant::now(),
+                            });
+                            self.set_status(
+                                format!("Lift-off distance: {}", Self::dcu_label(target)),
+                                ctx,
+                            );
+                        }
+                        Some(_) => {}
+                        None => self.set_status("Could not read the sensor state.", ctx),
+                    },
+                }
+            }
+
+            _ => log::error!("Device outcome does not match its job; ignored"),
         }
     }
 }
@@ -398,13 +614,27 @@ impl eframe::App for NythConfigApp {
         // front (Context is an Arc internally; cloning is cheap).
         let ctx = ui.ctx().clone();
 
+        // Results from the device thread first, so this frame shows them.
+        self.drain_outcomes(&ctx);
+
         // Unsaved-edit guard for the window close button: eframe would quit
         // without asking, so cancel the close while edits are pending and
         // let `ui_close_confirm` decide what happens next. `quitting` marks
         // an answered dialog: its own close request must not be re-cancelled.
-        if ctx.input(|i| i.viewport().close_requested()) && self.has_unsaved() && !self.quitting {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.close_prompt = true;
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if self.has_unsaved() && !self.quitting {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.close_prompt = true;
+            } else if self.worker.in_flight() > 0 {
+                // Never cut a device write off half way: close once the
+                // worker is idle (it wakes us when each job finishes).
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.quit_when_idle = true;
+            }
+        }
+        if self.quit_when_idle && self.worker.in_flight() == 0 {
+            self.quit_when_idle = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
         // Follow external profile changes (daemon auto-switch): refresh the
@@ -424,6 +654,9 @@ impl eframe::App for NythConfigApp {
                     ui.label(&self.state.device_name);
                     ui.label(format!("Firmware {}", self.state.firmware));
                     ui.label(egui::RichText::new(&self.state.hidraw_path).small().weak());
+                } else if self.loading {
+                    ui.spinner();
+                    ui.label("Connecting to the mouse…");
                 } else {
                     ui.colored_label(egui::Color32::from_rgb(200, 80, 80), "No device found");
                     if let Some(ref msg) = self.state.error_message {
@@ -441,8 +674,11 @@ impl eframe::App for NythConfigApp {
                         .weak(),
                     );
                     ui.separator();
-                    if ui.button("↻ Refresh").clicked() {
-                        self.reload_device(&ctx);
+                    if ui
+                        .add_enabled(!self.busy(), egui::Button::new("↻ Refresh"))
+                        .clicked()
+                    {
+                        self.reload_device();
                     }
                 });
             });
@@ -521,7 +757,7 @@ impl eframe::App for NythConfigApp {
                         && self.selected_profile != self.state.active_profile
                     {
                         let idx = self.selected_profile;
-                        self.activate_profile_on_device(idx, &ctx);
+                        self.activate_profile_on_device(idx);
                     }
 
                     if !self.auto_apply_profile
@@ -529,17 +765,21 @@ impl eframe::App for NythConfigApp {
                         && ui.button("Activate on device").clicked()
                     {
                         let idx = self.selected_profile;
-                        self.activate_profile_on_device(idx, &ctx);
+                        self.activate_profile_on_device(idx);
                     }
-                } else {
+                } else if !self.loading {
                     ui.colored_label(
                         egui::Color32::from_rgb(200, 80, 80),
                         "Plug in the Roccat Nyth to configure profiles.",
                     );
                 }
 
-                // Transient status messages, right-aligned.
+                // Transient status messages, right-aligned, after a
+                // spinner while the mouse is being written.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.busy() {
+                        ui.spinner();
+                    }
                     if let Some((ref msg, ts)) = self.status_message
                         && ui.input(|i| i.time) - ts < 5.0
                     {
@@ -607,6 +847,12 @@ impl eframe::App for NythConfigApp {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
+            if self.loading {
+                ui.centered_and_justified(|ui| {
+                    ui.heading("Reading the mouse…");
+                });
+                return;
+            }
             if !self.state.connected {
                 ui.centered_and_justified(|ui| {
                     ui.heading("No Roccat Nyth detected");
@@ -805,7 +1051,7 @@ impl NythConfigApp {
 
     // ─── Advanced panel (Swarm's third tab) ──────────────────────────
 
-    fn ui_advanced(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn ui_advanced(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
         let settings = match self.pending_settings.as_mut() {
             Some(s) => s as *mut ProfileSettings,
             None => {
@@ -851,12 +1097,12 @@ impl NythConfigApp {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(col_w);
-                    self.card_tcu(ui, ctx);
+                    self.card_tcu(ui);
                 });
                 ui.add_space(gap);
                 ui.vertical(|ui| {
                     ui.set_width(col_w);
-                    self.card_dcu(ui, ctx);
+                    self.card_dcu(ui);
                 });
             });
         } else {
@@ -864,9 +1110,9 @@ impl NythConfigApp {
             ui.add_space(8.0);
             self.card_polling_rate(ui, settings);
             ui.add_space(8.0);
-            self.card_tcu(ui, ctx);
+            self.card_tcu(ui);
             ui.add_space(8.0);
-            self.card_dcu(ui, ctx);
+            self.card_dcu(ui);
         }
 
         ui.add_space(6.0);
@@ -956,7 +1202,7 @@ impl NythConfigApp {
     }
 
     /// Tracking Control Unit card (Advanced tab, mouse-wide setting).
-    fn card_tcu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn card_tcu(&mut self, ui: &mut egui::Ui) {
         crate::theme::card(ui, "Tracking Control Unit", |ui| {
             ui.vertical_centered(|ui| {
                 match self.state.control_unit {
@@ -978,19 +1224,14 @@ impl NythConfigApp {
                             // through the surface-calibration handshake,
                             // so selecting "On" opens the wizard and
                             // "Off" stays the direct write.
-                            if ui.radio(on, "On").clicked() && !on && self.tcu_wizard.is_none() {
+                            let idle = self.tcu_wizard.is_none() && !self.busy();
+                            if ui.radio(on, "On").clicked() && !on && idle {
                                 self.tcu_wizard = Some(TcuWizard {
                                     stage: TcuWizardStage::Intro,
                                 });
                             }
-                            if ui.radio(!on, "Off").clicked() && on && self.tcu_wizard.is_none() {
-                                match self.state.apply_tracking_control_off() {
-                                    Ok(()) => {
-                                        self.state.refresh_control_unit();
-                                        self.set_status("Tracking Control Unit off", ctx);
-                                    }
-                                    Err(e) => self.set_status(format!("Error: {e}"), ctx),
-                                }
+                            if ui.radio(!on, "Off").clicked() && on && idle {
+                                self.submit(Job::Tcu(TcuOp::Off), Then::TcuOff);
                             }
                         });
                         ui.label(
@@ -1013,7 +1254,7 @@ impl NythConfigApp {
     }
 
     /// Distance Control Unit card (Advanced tab, mouse-wide setting).
-    fn card_dcu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn card_dcu(&mut self, ui: &mut egui::Ui) {
         crate::theme::card(ui, "Distance Control Unit", |ui| {
             ui.vertical_centered(|ui| {
                 match self.state.control_unit {
@@ -1032,42 +1273,20 @@ impl NythConfigApp {
                                 if ui.radio(d == current, Self::dcu_label(d)).clicked()
                                     && d != current
                                     && self.dcu_keep.is_none()
+                                    && !self.busy()
                                 {
                                     // Mirrors the original dcu_changed_cb:
-                                    // live-read the old value, skip when it
-                                    // already matches, write the new one,
-                                    // then hold a keep-or-revert dialog.
-                                    self.state.refresh_control_unit();
-                                    let old = self
-                                        .state
-                                        .control_unit
-                                        .map(|c| DistanceControl::from_u8(c.dcu));
-                                    match old {
-                                        Some(old) if old != d => {
-                                            match self.state.apply_distance_control(d) {
-                                                Ok(()) => {
-                                                    self.state.refresh_control_unit();
-                                                    self.dcu_keep = Some(DcuKeep {
-                                                        applied: d,
-                                                        previous: old,
-                                                        started: std::time::Instant::now(),
-                                                    });
-                                                    self.set_status(
-                                                        format!(
-                                                            "Lift-off distance: {}",
-                                                            Self::dcu_label(d)
-                                                        ),
-                                                        ctx,
-                                                    );
-                                                }
-                                                Err(e) => self.set_status(format!("Error: {e}"), ctx),
-                                            }
-                                        }
-                                        Some(_) => {}
-                                        None => {
-                                            self.set_status("Could not read the sensor state.", ctx);
-                                        }
-                                    }
+                                    // the device thread live-reads the old
+                                    // value, skips when it already matches,
+                                    // writes the new one; the outcome then
+                                    // opens the keep-or-revert dialog.
+                                    self.submit(
+                                        Job::SetDistance {
+                                            target: d,
+                                            only_if_changed: true,
+                                        },
+                                        Then::DcuSet,
+                                    );
                                 }
                             }
                         });
@@ -1092,22 +1311,21 @@ impl NythConfigApp {
 
     // ─── TCU surface-calibration wizard ─────────────────────────────
 
-    /// Send the pending cancel (best effort: a handshake is being left)
-    /// and disarm the daemon event watch. This is the teardown the C
-    /// original forgets when the assistant is closed mid-calibration.
-    fn tcu_abandon_handshake(&mut self) {
-        if let Err(e) = self.state.apply_tracking_control_cancel() {
-            log::warn!("Could not send TCU cancel: {e}");
-        }
-        DeviceState::cancel_tcu_watch();
-    }
-
     fn tcu_show_done(&mut self, message: impl Into<String>) {
         self.tcu_wizard = Some(TcuWizard {
             stage: TcuWizardStage::Done {
                 message: message.into(),
             },
         });
+    }
+
+    /// Hand a handshake step to the device thread; the wizard shows
+    /// `label` and no buttons until the outcome moves it on.
+    fn tcu_send(&mut self, op: TcuOp, label: &'static str, then: Then) {
+        self.tcu_wizard = Some(TcuWizard {
+            stage: TcuWizardStage::Working { op, label },
+        });
+        self.submit(Job::Tcu(op), then);
     }
 
     /// "Start" on the intro page: arm the daemon watch, then open the
@@ -1122,64 +1340,128 @@ impl NythConfigApp {
             return;
         }
         DeviceState::start_tcu_watch();
-        match self.state.apply_tracking_control_start() {
-            Ok(()) => {
-                self.tcu_wizard = Some(TcuWizard {
-                    stage: TcuWizardStage::Testing {
-                        started: std::time::Instant::now(),
-                    },
-                });
-            }
-            Err(e) => {
-                DeviceState::cancel_tcu_watch();
-                self.tcu_show_done(format!("Could not start the calibration: {e}"));
-            }
-        }
+        self.tcu_send(TcuOp::Start, "Starting the test…", Then::TcuStarted);
     }
 
     /// The keep dialog was answered with "Keep": commit the new data.
-    fn tcu_accept(&mut self, ctx: &egui::Context) {
-        let outcome = self.state.apply_tracking_control_accept();
-        DeviceState::cancel_tcu_watch();
-        self.state.refresh_control_unit();
-        match outcome {
-            Ok(()) => {
-                self.tcu_show_done("New calibration data activated.");
-                self.set_status("Tracking Control Unit on", ctx);
-            }
-            Err(e) => self.tcu_show_done(format!("Could not activate the calibration: {e}")),
-        }
+    fn tcu_accept(&mut self) {
+        self.tcu_send(
+            TcuOp::Accept,
+            "Activating the calibration…",
+            Then::TcuAccepted,
+        );
     }
 
     /// Discard the calibration (Discard button, mid-test Cancel, or an
     /// unanswered keep dialog).
-    fn tcu_discard(&mut self, ctx: &egui::Context, why: &str) {
-        let outcome = self.state.apply_tracking_control_cancel();
-        DeviceState::cancel_tcu_watch();
-        self.state.refresh_control_unit();
-        match outcome {
-            Ok(()) => {
-                self.tcu_show_done(why);
-                self.set_status("Tracking Control Unit stays off", ctx);
-            }
-            Err(e) => self.tcu_show_done(format!("Could not discard the calibration: {e}")),
-        }
+    fn tcu_discard(&mut self, why: &'static str) {
+        self.tcu_send(
+            TcuOp::Cancel,
+            "Discarding the calibration…",
+            Then::TcuDiscarded { why },
+        );
     }
 
-    /// Window X: cancel whatever handshake is pending, then close.
-    fn tcu_abandon(&mut self, ctx: &egui::Context) {
-        let mid_handshake = self.tcu_wizard.as_ref().is_some_and(|w| {
+    /// Window X: cancel whatever handshake is pending, then close. This
+    /// is the teardown the C original forgets when its calibration dialog is
+    /// closed mid-calibration. A step already on its way settles the
+    /// handshake itself, except Start, which still needs the cancel
+    /// (queued behind it, so it reaches the mouse second).
+    fn tcu_abandon(&mut self) {
+        let needs_cancel = self.tcu_wizard.as_ref().is_some_and(|w| {
             matches!(
                 w.stage,
-                TcuWizardStage::Testing { .. } | TcuWizardStage::Keep { .. }
+                TcuWizardStage::Testing { .. }
+                    | TcuWizardStage::Keep { .. }
+                    | TcuWizardStage::Working {
+                        op: TcuOp::Start,
+                        ..
+                    }
             )
         });
-        if mid_handshake {
-            self.tcu_abandon_handshake();
-            self.state.refresh_control_unit();
-            self.set_status("Calibration aborted", ctx);
+        if needs_cancel {
+            DeviceState::cancel_tcu_watch();
+            self.submit(Job::Tcu(TcuOp::Cancel), Then::TcuAbandoned);
         }
         self.tcu_wizard = None;
+    }
+
+    /// A handshake step came back. The wizard may have been closed in the
+    /// meantime; then only the status bar reports.
+    fn on_tcu_outcome(&mut self, then: Then, result: Result<(), String>, ctx: &egui::Context) {
+        let open = self.tcu_wizard.is_some();
+        match then {
+            Then::TcuOff => match result {
+                Ok(()) => self.set_status("Tracking Control Unit off", ctx),
+                Err(e) => self.set_status(format!("Error: {e}"), ctx),
+            },
+            Then::TcuStarted => match result {
+                Ok(()) if open => {
+                    self.tcu_wizard = Some(TcuWizard {
+                        stage: TcuWizardStage::Testing {
+                            started: std::time::Instant::now(),
+                        },
+                    });
+                }
+                // Abandoned while starting: tcu_abandon queued the cancel.
+                Ok(()) => {}
+                Err(e) => {
+                    DeviceState::cancel_tcu_watch();
+                    if open {
+                        self.tcu_show_done(format!("Could not start the calibration: {e}"));
+                    }
+                }
+            },
+            Then::TcuAccepted => {
+                DeviceState::cancel_tcu_watch();
+                match result {
+                    Ok(()) => {
+                        if open {
+                            self.tcu_show_done("New calibration data activated.");
+                        }
+                        self.set_status("Tracking Control Unit on", ctx);
+                    }
+                    Err(e) if open => {
+                        self.tcu_show_done(format!("Could not activate the calibration: {e}"));
+                    }
+                    Err(e) => self.set_status(format!("Error: {e}"), ctx),
+                }
+            }
+            Then::TcuDiscarded { why } => {
+                DeviceState::cancel_tcu_watch();
+                match result {
+                    Ok(()) => {
+                        if open {
+                            self.tcu_show_done(why);
+                        }
+                        self.set_status("Tracking Control Unit stays off", ctx);
+                    }
+                    Err(e) if open => {
+                        self.tcu_show_done(format!("Could not discard the calibration: {e}"));
+                    }
+                    Err(e) => self.set_status(format!("Error: {e}"), ctx),
+                }
+            }
+            Then::TcuTimedOut => {
+                DeviceState::cancel_tcu_watch();
+                if let Err(e) = result {
+                    log::warn!("Could not send TCU cancel: {e}");
+                }
+                if open {
+                    self.tcu_show_done(
+                        "The mouse did not answer in time. Put it on the surface you use \
+                         and keep it moving in slow circles while the test runs.",
+                    );
+                }
+            }
+            Then::TcuAbandoned => {
+                if let Err(e) = result {
+                    log::warn!("Could not send TCU cancel: {e}");
+                }
+                self.set_status("Calibration aborted", ctx);
+            }
+            _ => {}
+        }
     }
 
     /// Pump the wizard timers and draw its window, once per frame while
@@ -1236,22 +1518,16 @@ impl NythConfigApp {
                 });
             }
             Tick::TestTimedOut => {
-                self.tcu_abandon_handshake();
-                self.state.refresh_control_unit();
-                self.tcu_show_done(
-                    "The mouse did not answer in time. Put it on the surface you use \
-                     and keep it moving in slow circles while the test runs.",
-                );
+                self.tcu_send(TcuOp::Cancel, "Stopping the test…", Then::TcuTimedOut);
             }
-            Tick::KeepExpired => {
-                self.tcu_discard(ctx, "Reverted automatically: calibration discarded.")
-            }
+            Tick::KeepExpired => self.tcu_discard("Reverted automatically: calibration discarded."),
         }
 
         // 2) Draw the current stage, collecting the pressed button.
         let Some(wizard) = self.tcu_wizard.as_mut() else {
             return;
         };
+        let busy = self.user_jobs > 0;
         let mut action = WizardAction::None;
         let mut open = true;
         egui::Window::new("Surface calibration")
@@ -1280,7 +1556,12 @@ impl NythConfigApp {
                              3. Stop as soon as the test reports back.",
                         );
                         ui.add_space(12.0);
-                        let (start, cancel) = crate::theme::centered_pair(ui, "Start", "Cancel");
+                        // Start waits for any device write still running
+                        // (e.g. a settings Apply) so the handshake is not
+                        // queued behind it with the timer already going.
+                        let (start, cancel) = crate::theme::centered_pair_enabled(
+                            ui, !busy, "Start", true, "Cancel",
+                        );
                         if start {
                             action = WizardAction::Start;
                         }
@@ -1317,6 +1598,11 @@ impl NythConfigApp {
                             action = WizardAction::Discard;
                         }
                     }
+                    TcuWizardStage::Working { label, .. } => {
+                        ui.label(*label);
+                        ui.add_space(8.0);
+                        ui.spinner();
+                    }
                     TcuWizardStage::Done { message } => {
                         ui.label(message.as_str());
                         ui.add_space(12.0);
@@ -1336,14 +1622,14 @@ impl NythConfigApp {
             WizardAction::None => {}
             WizardAction::Start => self.tcu_start_test(),
             WizardAction::CancelTest => {
-                self.tcu_discard(ctx, "Calibration cancelled. The tracking unit stays off.");
+                self.tcu_discard("Calibration cancelled. The tracking unit stays off.");
             }
-            WizardAction::Accept => self.tcu_accept(ctx),
+            WizardAction::Accept => self.tcu_accept(),
             WizardAction::Discard => {
-                self.tcu_discard(ctx, "Calibration discarded. The tracking unit stays off.");
+                self.tcu_discard("Calibration discarded. The tracking unit stays off.");
             }
             WizardAction::Close => self.tcu_wizard = None,
-            WizardAction::Abandon => self.tcu_abandon(ctx),
+            WizardAction::Abandon => self.tcu_abandon(),
         }
     }
 
@@ -1356,6 +1642,7 @@ impl NythConfigApp {
         let Some(target) = self.switch_prompt else {
             return;
         };
+        let busy = self.busy();
         let mut save_and_switch = false;
         let mut discard_and_switch = false;
         let mut cancelled = false;
@@ -1380,8 +1667,13 @@ impl NythConfigApp {
                         target + 1
                     ));
                     ui.add_space(12.0);
-                    let (save, discard) =
-                        crate::theme::centered_pair(ui, "Save & switch", "Discard & switch");
+                    let (save, discard) = crate::theme::centered_pair_enabled(
+                        ui,
+                        !busy,
+                        "Save & switch",
+                        !busy,
+                        "Discard & switch",
+                    );
                     if save {
                         save_and_switch = true;
                     }
@@ -1398,13 +1690,12 @@ impl NythConfigApp {
             return;
         }
         if save_and_switch {
-            // On a failed device write stay on the current profile with the
-            // dialog open; the status bar shows the error. Nothing is lost.
-            if self.save_all_pending(ctx) {
-                self.perform_profile_switch(target, ctx);
-            }
+            // The writes run on the device thread; the switch happens once
+            // they all succeed. On a failed write the dialog stays open on
+            // the current profile and the status bar shows the error.
+            self.save_step(After::Switch(target), ctx);
         } else if discard_and_switch {
-            self.perform_profile_switch(target, ctx);
+            self.perform_profile_switch(target);
         }
     }
 
@@ -1413,12 +1704,12 @@ impl NythConfigApp {
     /// (that check runs in the click's own frame, which the dialog answer
     /// comes after). Without this the device would keep the old profile
     /// while the GUI shows the new one.
-    fn perform_profile_switch(&mut self, target: u8, ctx: &egui::Context) {
+    fn perform_profile_switch(&mut self, target: u8) {
         self.selected_profile = target;
         self.load_pending_from_profile();
         self.switch_prompt = None;
         if self.auto_apply_profile && self.selected_profile != self.state.active_profile {
-            self.activate_profile_on_device(target, ctx);
+            self.activate_profile_on_device(target);
         }
     }
 
@@ -1429,6 +1720,7 @@ impl NythConfigApp {
         if !self.close_prompt {
             return;
         }
+        let busy = self.busy();
         let mut save_and_quit = false;
         let mut discard_and_quit = false;
         let mut keep_editing = false;
@@ -1444,8 +1736,13 @@ impl NythConfigApp {
                     ui.label(egui::RichText::new("You have unsaved changes.").strong());
                     ui.label("Quitting now would discard them.");
                     ui.add_space(12.0);
-                    let (save, discard) =
-                        crate::theme::centered_pair(ui, "Save & quit", "Discard & quit");
+                    let (save, discard) = crate::theme::centered_pair_enabled(
+                        ui,
+                        !busy,
+                        "Save & quit",
+                        !busy,
+                        "Discard & quit",
+                    );
                     if save {
                         save_and_quit = true;
                     }
@@ -1458,11 +1755,8 @@ impl NythConfigApp {
                 });
             });
         if save_and_quit {
-            if self.save_all_pending(ctx) {
-                self.close_prompt = false;
-                self.quitting = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
+            // Quits from the save chain once everything is written.
+            self.save_step(After::Quit, ctx);
         } else if discard_and_quit {
             self.close_prompt = false;
             self.quitting = true;
@@ -1541,14 +1835,13 @@ impl NythConfigApp {
             }
             Answer::Revert => {
                 self.dcu_keep = None;
-                let outcome = self.state.apply_distance_control(previous);
-                self.state.refresh_control_unit();
-                match outcome {
-                    Ok(()) => {
-                        self.set_status(format!("Reverted to {}", Self::dcu_label(previous)), ctx);
-                    }
-                    Err(e) => self.set_status(format!("Could not revert: {e}"), ctx),
-                }
+                self.submit(
+                    Job::SetDistance {
+                        target: previous,
+                        only_if_changed: false,
+                    },
+                    Then::DcuReverted,
+                );
             }
         }
     }
@@ -2119,13 +2412,19 @@ impl NythConfigApp {
         } else {
             "Apply button mappings"
         };
-        let (apply_clicked, revert_clicked) =
-            crate::theme::centered_pair_enabled(ui, dirty, label, dirty, "Revert");
+        let busy = self.busy();
+        let (apply_clicked, revert_clicked) = crate::theme::centered_pair_enabled(
+            ui,
+            dirty && !busy,
+            label,
+            dirty && !busy,
+            "Revert",
+        );
         if apply_clicked {
             if is_settings {
-                self.apply_settings(ctx);
+                self.submit_settings(None);
             } else {
-                self.apply_buttons(ctx);
+                self.submit_buttons(None);
             }
         }
         if revert_clicked {

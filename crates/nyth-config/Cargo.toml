@@ -17,5 +17,11 @@ eframe.workspace = true
 egui.workspace = true # feature activation only; code uses eframe::egui
 image = { version = "0.25", default-features = false, features = ["png"] }
 zbus.workspace = true
+bytemuck.workspace = true
 log.workspace = true
 env_logger.workspace = true
+
+[dev-dependencies]
+# The simulated mouse for the device worker tests. Dev-only, so the
+# shipped GUI is built without it.
+roccat-nyth-hid = { path = "../roccat-nyth-hid", features = ["mock"] }

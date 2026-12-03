@@ -2131,6 +2131,7 @@ dependencies = [
 name = "nyth-config"
 version = "1.0.0"
 dependencies = [
+ "bytemuck",
  "eframe",
  "egui",
  "env_logger",

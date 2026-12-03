@@ -3,6 +3,7 @@
 //! Part of the NewNyth project: https://github.com/LunaBaloona/NewNyth
 
 mod app;
+mod device;
 mod state;
 mod theme;
 mod widgets;

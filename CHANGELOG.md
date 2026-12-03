@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signals they cause, and run in CI against the simulated mouse. The
   daemon behaves as before.
 
+### Changed
+
+- The configuration window no longer freezes while it talks to the mouse.
+  Every read and write now runs on a background thread: the window opens
+  at once and shows "Reading the mouse" until the first read is back,
+  and Apply, profile switching, the lift-off distance and the
+  surface-calibration steps show a spinner while the mouse works. Device
+  controls wait for the running write to finish, and closing the window
+  during a write waits for it too.
+
 ## [1.0.0] - 2026-11-27
 
 First stable release. NewNyth is feature complete for the Roccat Nyth,
