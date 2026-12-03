@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rejection of replies meant for another profile, a busy or stuck mouse,
   device error statuses and an unplugged mouse. Test-only: the shipped
   programs are unchanged.
+- Tests for the daemon's event handling: its decisions (what each mouse
+  button does, auto-switching, window capture for the GUI, following
+  profile changes made by other programs, the notification switch) are
+  now separate from the notifications, launched programs and D-Bus
+  signals they cause, and run in CI against the simulated mouse. The
+  daemon behaves as before.
 
 ## [1.0.0] - 2026-11-27
 

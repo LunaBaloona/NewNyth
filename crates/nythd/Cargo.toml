@@ -18,3 +18,8 @@ env_logger.workspace = true
 zbus.workspace = true
 nix.workspace = true
 bytemuck.workspace = true
+
+[dev-dependencies]
+# The simulated mouse for the session tests. Dev-only, so the shipped
+# daemon is built without it.
+roccat-nyth-hid = { path = "../roccat-nyth-hid", features = ["mock"] }

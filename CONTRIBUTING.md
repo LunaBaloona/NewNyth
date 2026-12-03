@@ -33,7 +33,13 @@ parsing all run headless. The device paths live in
 crate's `mock` feature): it records every read, write and lock, runs
 the protocol's waits on virtual time, and can play a busy, failing or
 unplugged mouse. Extend `crates/roccat-nyth-profile/tests/simulated_device.rs`
-when you change how the device is driven. The simulation follows the
+when you change how the device is driven. The daemon's decisions (what
+each mouse event does, auto-switching, window capture, following profile
+changes made by other programs) live in `crates/nythd/src/session.rs`,
+which reaches the desktop only through its `Effects` trait. Its tests in
+`crates/nythd/src/session/tests.rs` run it against the simulated mouse
+with a recorder in place of notifications, launched programs and D-Bus.
+The simulation follows the
 protocol as roccat-tools uses it, not the real firmware, so device-path
 changes still ideally get a hardware check before merge.
 
