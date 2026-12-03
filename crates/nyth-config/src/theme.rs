@@ -557,6 +557,13 @@ mod layout_tests {
                     egui::CentralPanel::default().show(root, |ui| pass(ui));
                 });
             });
+            // The frame we are about to drop on the next iteration can carry
+            // font atlas updates (the first one always does). There is no
+            // glyph backend here, so those updates can never be applied, and
+            // epaint's debug_assert fires when such a delta is dropped: clear
+            // it instead. Release builds compile that assert out, which is
+            // why the suite only ever failed in debug test runs.
+            out.textures_delta.clear();
         }
         out
     }
