@@ -248,7 +248,7 @@ impl MockNyth {
 
     // ── Seeding and inspection ──────────────────────────────────────
 
-    /// Store `settings` as `profile`'s settings verbatim (no finalize).
+    /// Store `settings` as `profile`'s settings verbatim (not finalised).
     pub fn set_settings(&self, profile: u8, settings: ProfileSettings) {
         self.st().settings[profile as usize] = settings;
     }
