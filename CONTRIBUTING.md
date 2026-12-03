@@ -28,8 +28,14 @@ cargo test --release --locked --workspace
 Most of the code does not need the device: the config format handling,
 the GUI layout suite (`cargo test -p nyth-config`) and the CLI argument
 parsing all run headless. The device paths live in
-`crates/roccat-nyth-hid`; changes there ideally get a hardware check
-before merge, but CI cannot do that part.
+`crates/roccat-nyth-hid`, and they are tested against a simulated mouse
+(`MockNyth` in `crates/roccat-nyth-hid/src/mock.rs`, enabled by the
+crate's `mock` feature): it records every read, write and lock, runs
+the protocol's waits on virtual time, and can play a busy, failing or
+unplugged mouse. Extend `crates/roccat-nyth-profile/tests/simulated_device.rs`
+when you change how the device is driven. The simulation follows the
+protocol as roccat-tools uses it, not the real firmware, so device-path
+changes still ideally get a hardware check before merge.
 
 ## Gates CI runs (run these before pushing)
 

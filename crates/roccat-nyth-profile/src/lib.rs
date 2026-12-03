@@ -26,6 +26,7 @@
 use roccat_nyth_hid::device::{self, NythDeviceInfo};
 use roccat_nyth_hid::hidraw::{self, HidrawDevice};
 use roccat_nyth_hid::protocol::*;
+use roccat_nyth_hid::transport::Transport;
 
 /// Re-export the protocol module for direct struct access.
 pub use roccat_nyth_hid::protocol;
@@ -77,8 +78,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// sequences never interleave with another NewNyth process driving the
 /// same mouse. Reads of select-armed reports also verify the echoed
 /// `profile_index`, rejecting replies that belong to a different slot.
-pub struct NythDevice {
-    dev: HidrawDevice,
+///
+/// The type parameter is the transport the handle talks through. It
+/// defaults to the real hidraw node, so `NythDevice` on its own names the
+/// handle every program uses; tests substitute a simulated mouse with
+/// [`NythDevice::with_transport`].
+pub struct NythDevice<T = HidrawDevice> {
+    dev: T,
     info: NythDeviceInfo,
 }
 
@@ -87,6 +93,18 @@ impl NythDevice {
     pub fn open_first() -> Result<Self> {
         let (info, dev) = device::open_first_device()?;
         Ok(Self { dev, info })
+    }
+}
+
+impl<T: Transport> NythDevice<T> {
+    /// Wrap an already open transport, e.g. a simulated mouse in tests.
+    pub fn with_transport(dev: T, info: NythDeviceInfo) -> Self {
+        Self { dev, info }
+    }
+
+    /// The transport this handle talks through.
+    pub fn transport(&self) -> &T {
+        &self.dev
     }
 
     /// The device info (path, product ID, name).
@@ -362,7 +380,7 @@ fn check_profile_index(expected: u8, actual: u8) -> Result<()> {
     Ok(())
 }
 
-impl std::fmt::Debug for NythDevice {
+impl<T> std::fmt::Debug for NythDevice<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NythDevice")
             .field("path", &self.info.hidraw_path)

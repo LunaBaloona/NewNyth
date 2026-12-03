@@ -11,3 +11,8 @@ thiserror.workspace = true
 log.workspace = true
 nix.workspace = true
 bytemuck.workspace = true
+
+[features]
+# MockNyth, a simulated mouse for hardware-free tests. Enabled only from
+# other crates' [dev-dependencies], so release binaries never contain it.
+mock = []

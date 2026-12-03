@@ -5,6 +5,18 @@ All notable changes to NewNyth are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A simulated Nyth for hardware-free testing: the device layer now talks
+  to the mouse through a transport interface, and a test-only simulated
+  mouse lets the full profile API run in CI. New integration tests cover
+  the select/read and write/verify sequences, the device lock, the
+  rejection of replies meant for another profile, a busy or stuck mouse,
+  device error statuses and an unplugged mouse. Test-only: the shipped
+  programs are unchanged.
+
 ## [1.0.0] - 2026-11-27
 
 First stable release. NewNyth is feature complete for the Roccat Nyth,
