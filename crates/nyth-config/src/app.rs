@@ -939,14 +939,15 @@ impl NythConfigApp {
     }
 
     fn ui_settings(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
-        let settings = match self.pending_settings.as_mut() {
-            Some(s) => s as *mut ProfileSettings,
-            None => {
-                ui.label("No settings available.");
-                return;
-            }
+        // The edit buffer is lent out of `self` while the tab draws, so
+        // the cards can change it and still call `&mut self` helpers. It
+        // goes back at the end; nothing in between reads the field. The
+        // other tabs do the same.
+        let Some(mut lent) = self.pending_settings.take() else {
+            ui.label("No settings available.");
+            return;
         };
-        let settings = unsafe { &mut *settings };
+        let settings = &mut lent;
 
         ui.heading(format!("Profile {}: Settings", self.selected_profile + 1));
         ui.add_space(8.0);
@@ -1060,19 +1061,17 @@ impl NythConfigApp {
                 }
             });
         });
+        self.pending_settings = Some(lent);
     }
 
     // ─── Advanced panel (Swarm's third tab) ──────────────────────────
 
     fn ui_advanced(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
-        let settings = match self.pending_settings.as_mut() {
-            Some(s) => s as *mut ProfileSettings,
-            None => {
-                ui.label("No settings available.");
-                return;
-            }
+        let Some(mut lent) = self.pending_settings.take() else {
+            ui.label("No settings available.");
+            return;
         };
-        let settings = unsafe { &mut *settings };
+        let settings = &mut lent;
 
         ui.heading(format!("Profile {}: Advanced", self.selected_profile + 1));
         ui.add_space(8.0);
@@ -1135,6 +1134,7 @@ impl NythConfigApp {
             )
             .weak(),
         );
+        self.pending_settings = Some(lent);
     }
 
     /// Split-axis sensitivity card (Advanced tab, per-profile).
@@ -1862,14 +1862,11 @@ impl NythConfigApp {
     // ─── Lighting panel ──────────────────────────────────────
 
     fn ui_lighting(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
-        let settings = match self.pending_settings.as_mut() {
-            Some(s) => s as *mut ProfileSettings,
-            None => {
-                ui.label("No settings available.");
-                return;
-            }
+        let Some(mut lent) = self.pending_settings.take() else {
+            ui.label("No settings available.");
+            return;
         };
-        let settings = unsafe { &mut *settings };
+        let settings = &mut lent;
 
         ui.heading(format!("Profile {}: Lighting", self.selected_profile + 1));
         ui.add_space(8.0);
@@ -1990,6 +1987,7 @@ impl NythConfigApp {
                 });
             });
         }
+        self.pending_settings = Some(lent);
     }
 
     // ─── Buttons panel (v0.7.1: 4-quadrant layout) ──────────
@@ -2000,14 +1998,11 @@ impl NythConfigApp {
         ui.label(egui::RichText::new("Select a button to configure. Shortcut and Open application have additional options below.").weak().italics());
         ui.add_space(8.0);
 
-        let buttons = match self.pending_buttons.as_mut() {
-            Some(b) => b as *mut ProfileButtons,
-            None => {
-                ui.label("No button data available.");
-                return;
-            }
+        let Some(mut lent) = self.pending_buttons.take() else {
+            ui.label("No button data available.");
+            return;
         };
-        let buttons = unsafe { &mut *buttons };
+        let buttons = &mut lent;
 
         // Button index ranges:
         // Standard main: 0..8    (Left, Right, Middle, Wheel up/down, Top, Fin left/right)
@@ -2101,21 +2096,22 @@ impl NythConfigApp {
         // The detail editor + Apply/Revert bar are pinned at the bottom of
         // the pane by the CentralPanel path (see `ui_buttons_actions`),
         // outside this scroll body.
+        self.pending_buttons = Some(lent);
     }
 
     /// Detail editor + Apply/Revert bar for the Buttons tab, shown in a
     /// pinned bottom panel so they stay visible while the strips scroll.
     fn ui_buttons_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let buttons = match self.pending_buttons.as_mut() {
-            Some(b) => b as *mut ProfileButtons,
-            None => return,
+        let Some(mut lent) = self.pending_buttons.take() else {
+            return;
         };
-        let buttons = unsafe { &mut *buttons };
+        let buttons = &mut lent;
 
         ui.separator();
 
         // ── Detail editor for selected button ───────
         self.ui_button_detail(ui, buttons);
+        self.pending_buttons = Some(lent);
 
         ui.add_space(8.0);
         self.apply_revert_bar(ui, ctx, false);
