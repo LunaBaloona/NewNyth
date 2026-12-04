@@ -349,3 +349,117 @@ fn button_names_match_the_mouse_order() {
         assert_eq!(*name, label.to_ascii_lowercase().replace(' ', "_"));
     }
 }
+
+// ─── Against the simulated mouse ────────────────────────────────────
+
+fn simulated() -> crate::NythDevice<roccat_nyth_hid::mock::MockNyth> {
+    let mock = roccat_nyth_hid::mock::MockNyth::new();
+    let info = mock.device_info();
+    crate::NythDevice::with_transport(mock, info)
+}
+
+#[test]
+fn a_profile_moves_to_another_slot_unchanged() {
+    let nyth = simulated();
+    let mut r = Lcg(3);
+    let mut s = random_settings(&mut r);
+    nyth.write_profile_settings(1, &mut s).unwrap();
+    let mut b = random_buttons(&mut r);
+    nyth.write_profile_buttons(1, &mut b).unwrap();
+
+    let file = nyth.export_profile(1, |_| None, None).unwrap();
+    let text = file.to_json();
+    let p = ProfileFile::from_json(&text).unwrap().to_device().unwrap();
+    nyth.write_profile(3, Some(p.settings), Some(p.buttons))
+        .unwrap();
+
+    let mut moved = nyth.read_profile_settings(3).unwrap();
+    let mut original = nyth.read_profile_settings(1).unwrap();
+    // Same content; only the slot number in the header differs.
+    moved.finalize(0);
+    original.finalize(0);
+    assert_eq!(bytemuck::bytes_of(&moved), bytemuck::bytes_of(&original));
+    assert_eq!(
+        nyth.read_profile_buttons(3).unwrap().buttons,
+        nyth.read_profile_buttons(1).unwrap().buttons
+    );
+}
+
+#[test]
+fn writing_the_active_profile_selects_it_again() {
+    let nyth = simulated();
+    nyth.write_active_profile(2).unwrap();
+    let s = Settings::from_device(&nyth.read_profile_settings(2).unwrap())
+        .to_device()
+        .unwrap();
+    nyth.transport().take_ops();
+    nyth.write_profile(2, Some(s), None).unwrap();
+    // The last write is the profile selector, for slot 2.
+    let last = nyth.transport().writes().pop().unwrap();
+    assert_eq!(last[0], ReportId::Profile as u8);
+    assert_eq!(last[2], 2);
+
+    // Another slot leaves the selection alone.
+    nyth.write_profile(4, Some(s), None).unwrap();
+    let last = nyth.transport().writes().pop().unwrap();
+    assert_eq!(last[0], ReportId::ProfileSettings as u8);
+    assert_eq!(nyth.read_active_profile().unwrap(), 2);
+}
+
+#[test]
+fn pc_side_commands_are_replaced_and_names_set() {
+    use crate::config::{OpenersConfig, ProfileNames};
+    let mut openers = OpenersConfig::default();
+    openers.set(2, 8, "old-side-1");
+    openers.set(2, 9, "old-side-2");
+    openers.set(3, 8, "other-profile");
+    let mut names = ProfileNames::default();
+    names.set(2, "Old");
+
+    let changed = apply_pc_side(
+        &mut openers,
+        &mut names,
+        2,
+        &[(9, "new-side-2".into())],
+        Some("Gaming"),
+    );
+    assert!(changed);
+    assert_eq!(
+        openers.get(2, 8),
+        None,
+        "commands not in the file are removed"
+    );
+    assert_eq!(openers.get(2, 9), Some("new-side-2"));
+    assert_eq!(
+        openers.get(3, 8),
+        Some("other-profile"),
+        "other slots untouched"
+    );
+    assert_eq!(names.get(2), Some("Gaming"));
+
+    // The same again changes nothing; no name leaves the name alone.
+    assert!(!apply_pc_side(
+        &mut openers,
+        &mut names,
+        2,
+        &[(9, "new-side-2".into())],
+        None
+    ));
+    assert_eq!(names.get(2), Some("Gaming"));
+}
+
+#[test]
+fn changes_list_only_what_differs() {
+    let old = Settings::from_device(&default_settings());
+    let mut new = old.clone();
+    new.cpi.levels[1].value = 1800;
+    new.lighting.logo.colour = "#ff0000".into();
+    assert_eq!(
+        changes(&old, &new),
+        vec![
+            "cpi.levels[2].value: 1600 -> 1800".to_string(),
+            "lighting.logo.colour: \"#0064fa\" -> \"#ff0000\"".to_string(),
+        ]
+    );
+    assert!(changes(&old, &old).is_empty());
+}

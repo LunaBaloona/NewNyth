@@ -707,5 +707,139 @@ impl ProfileFile {
     }
 }
 
+// ─── Reading and writing a profile slot ─────────────────────────────
+
+impl<T: roccat_nyth_hid::transport::Transport> crate::NythDevice<T> {
+    /// Profile slot `index` (0-4) as a file. `command` gives the saved
+    /// open-application command for a button index (0-39).
+    pub fn export_profile(
+        &self,
+        index: u8,
+        command: impl Fn(usize) -> Option<String>,
+        name: Option<String>,
+    ) -> crate::Result<ProfileFile> {
+        let settings = self.read_profile_settings(index)?;
+        let buttons = self.read_profile_buttons(index)?;
+        Ok(ProfileFile::new(
+            name,
+            Settings::from_device(&settings),
+            Buttons::from_device(&buttons, command),
+        ))
+    }
+
+    /// Write checked settings and/or buttons to slot `index` (0-4). When
+    /// it is the active profile, it is selected again afterwards so the
+    /// mouse uses the new values at once (as the GUI does).
+    pub fn write_profile(
+        &self,
+        index: u8,
+        settings: Option<ProfileSettings>,
+        buttons: Option<ProfileButtons>,
+    ) -> crate::Result<()> {
+        if let Some(mut s) = settings {
+            self.write_profile_settings(index, &mut s)?;
+        }
+        if let Some(mut b) = buttons {
+            self.write_profile_buttons(index, &mut b)?;
+        }
+        if self.read_active_profile()? == index {
+            self.write_active_profile(index)?;
+        }
+        Ok(())
+    }
+}
+
+/// Make slot `index`'s open-application commands exactly `commands`
+/// (button index, command), and set its name when `name` is given.
+/// Returns whether anything changed.
+pub fn apply_pc_side(
+    openers: &mut crate::config::OpenersConfig,
+    names: &mut crate::config::ProfileNames,
+    index: u8,
+    commands: &[(u8, String)],
+    name: Option<&str>,
+) -> bool {
+    let before = (
+        openers.profiles.get(&index.to_string()).cloned(),
+        names.get(index).map(str::to_string),
+    );
+    openers.profiles.remove(&index.to_string());
+    for (button, command) in commands {
+        openers.set(index, *button, command);
+    }
+    if openers
+        .profiles
+        .get(&index.to_string())
+        .is_some_and(|m| m.is_empty())
+    {
+        openers.profiles.remove(&index.to_string());
+    }
+    if let Some(name) = name {
+        names.set(index, name);
+    }
+    let after = (
+        openers.profiles.get(&index.to_string()).cloned(),
+        names.get(index).map(str::to_string),
+    );
+    before != after
+}
+
+/// Every leaf of a JSON value as `path: value`, for listing changes.
+fn leaves(value: &serde_json::Value, path: String, out: &mut Vec<(String, String)>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                let p = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                leaves(v, p, out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (i, v) in items.iter().enumerate() {
+                leaves(v, format!("{path}[{}]", i + 1), out);
+            }
+        }
+        other => out.push((path, other.to_string())),
+    }
+}
+
+/// The differences between two serialisable values, one line each:
+/// `path: old -> new` (a missing side shows as `none`).
+pub fn changes<V: Serialize>(old: &V, new: &V) -> Vec<String> {
+    let flat = |v: &V| {
+        let mut out = Vec::new();
+        leaves(
+            &serde_json::to_value(v).expect("plain data always serialises"),
+            String::new(),
+            &mut out,
+        );
+        out
+    };
+    let (old, new) = (flat(old), flat(new));
+    let find = |list: &[(String, String)], path: &str| {
+        list.iter().find(|(p, _)| p == path).map(|(_, v)| v.clone())
+    };
+    let mut paths: Vec<&String> = old.iter().chain(new.iter()).map(|(p, _)| p).collect();
+    paths.dedup();
+    let mut seen = std::collections::HashSet::new();
+    paths
+        .into_iter()
+        .filter(|p| seen.insert(p.as_str()))
+        .filter_map(|p| {
+            let (a, b) = (find(&old, p), find(&new, p));
+            (a != b).then(|| {
+                format!(
+                    "{p}: {} -> {}",
+                    a.as_deref().unwrap_or("none"),
+                    b.as_deref().unwrap_or("none")
+                )
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests;
