@@ -345,8 +345,8 @@ impl NythConfigApp {
 
                                     for (slot, app) in apps.iter().enumerate() {
                                         // Same alternating bands as the
-                                        // button grids: light on the first
-                                        // row, then dark, and so on.
+                                        // button grids: dark on the first
+                                        // row, then light, and so on.
                                         band.paint_row(slot, ui.cursor().min.y, row_h);
                                         ui.horizontal(|ui| {
                                             let name_w =

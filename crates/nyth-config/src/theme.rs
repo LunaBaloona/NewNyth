@@ -36,7 +36,7 @@ const CANVAS: egui::Color32 = egui::Color32::from_rgb(0x12, 0x13, 0x14);
 const CONTROL: egui::Color32 = egui::Color32::from_rgb(0x2a, 0x2e, 0x33);
 const CONTROL_HOVER: egui::Color32 = egui::Color32::from_rgb(0x3a, 0x40, 0x46);
 /// Alternating list rows (button mappings, auto-switch apps): first row
-/// light, second dark. Both sit well below [`BUTTON`], so the drop-down
+/// dark, second light. Both sit well below [`BUTTON`], so the drop-down
 /// boxes on them stand out, while the two still read as separate rows.
 const ROW_LIGHT: egui::Color32 = egui::Color32::from_rgb(0x1b, 0x1d, 0x20);
 const ROW_DARK: egui::Color32 = egui::Color32::from_rgb(0x12, 0x14, 0x16);
@@ -255,17 +255,17 @@ impl CardRowBand {
         }
     }
 
-    /// Paint the band for row `index` (0-based: even rows light, odd rows
-    /// dark) from `top` (the row's cursor y) down `height`.
+    /// Paint the band for row `index` (0-based: even rows dark, odd rows
+    /// light) from `top` (the row's cursor y) down `height`.
     pub fn paint_row(&self, index: usize, top: f32, height: f32) {
         let rect = egui::Rect::from_min_max(
             egui::pos2(self.left, top),
             egui::pos2(self.right, top + height),
         );
         let fill = if index.is_multiple_of(2) {
-            ROW_LIGHT
-        } else {
             ROW_DARK
+        } else {
+            ROW_LIGHT
         };
         self.painter.rect_filled(rect, 0.0, fill);
     }
@@ -1070,9 +1070,9 @@ mod layout_tests {
         };
         let light = bands(ROW_LIGHT);
         let dark = bands(ROW_DARK);
-        assert_eq!(light.len(), 1, "row 0 painted light");
-        assert_eq!(dark.len(), 1, "row 1 painted dark");
-        assert!(light[0].bottom() <= dark[0].top() + TOL, "light row first");
+        assert_eq!(dark.len(), 1, "row 0 painted dark");
+        assert_eq!(light.len(), 1, "row 1 painted light");
+        assert!(dark[0].bottom() <= light[0].top() + TOL, "dark row first");
         for band in light.into_iter().chain(dark) {
             assert!(
                 band.width() >= frame.width() - 5.0,
