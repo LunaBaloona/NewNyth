@@ -327,3 +327,45 @@ fn preview_tabs() {
         eprintln!("wrote {}", path.display());
     }
 }
+
+/// Render the import confirmation dialogue: a file for profile 2 with a
+/// few changes, and one with mistakes.
+#[test]
+#[ignore = "writes PNGs; run with NEWNYTH_PREVIEW_DIR set"]
+fn preview_import_dialogue() {
+    let Some(dir) = out_dir() else {
+        eprintln!("NEWNYTH_PREVIEW_DIR not set, nothing written");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = sample_app(Section::Advanced)
+        .profile_as_file(1)
+        .unwrap()
+        .to_json();
+    let changed = base
+        .replacen("\"value\": 800", "\"value\": 1200", 1)
+        .replace("\"500hz\"", "\"1000hz\"")
+        .replacen("\"action\": \"disabled\"", "\"action\": \"volume_up\"", 1);
+    let broken = base.replace("\"500hz\"", "\"2000hz\"").replacen(
+        "\"action\": \"disabled\"",
+        "\"action\": \"teleport\"",
+        1,
+    );
+    for (label, text) in [("changes", changed), ("problems", broken)] {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut app = sample_app(Section::Advanced);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(profile_files::FilePick::Opened(Ok((
+            PathBuf::from("gaming.json"),
+            text,
+        ))))
+        .unwrap();
+        app.file_dialog = Some(rx);
+        // Windows fade in; render long enough for that to finish.
+        let img = render(&ctx, 1200.0, 820.0, 1.6, 40, |ui| app.draw(ui));
+        let path = dir.join(format!("import-{label}.png"));
+        img.save(&path).unwrap();
+        eprintln!("wrote {}", path.display());
+    }
+}

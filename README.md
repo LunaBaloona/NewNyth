@@ -48,7 +48,7 @@ Note that because I started this for my own use, it's built for use on KDE and W
 ![NewNyth button mapping panel](docs/screenshots/NewNyth_Mapping_v4.png)
 
 
-**Advanced panel** - Independent X/Y sensitivity, polling rate, lift-off detection and lift-off distance.
+**Advanced panel** - Independent X/Y sensitivity, polling rate, lift-off detection and lift-off distance, plus saving a profile to a file and loading one back.
 
 ![NewNyth advanced panel](docs/screenshots/NewNyth_Advanced_v4.png)
 
@@ -235,7 +235,7 @@ newnyth-mini
 - **Open application** - Launch any command when the button is pressed (now stored in `~/.config/newnyth/openers.json`)
 - Plus 40+ built-in actions: scrolling, media keys, profile cycling, CPI up/down, EasyShift, EasyAim, and more
 
-**Advanced panel** - Independent X/Y sensitivity (with its own enable switch), polling rate (125/250/500/1000 Hz), lift-off detection (Tracking Control Unit) and lift-off distance (Distance Control Unit). Tracking and lift-off distance are mouse-wide: they apply immediately and are shared by all profiles.
+**Advanced panel** - Independent X/Y sensitivity (with its own enable switch), polling rate (125/250/500/1000 Hz), lift-off detection (Tracking Control Unit) and lift-off distance (Distance Control Unit). Tracking and lift-off distance are mouse-wide: they apply immediately and are shared by all profiles. The **Profile file** card exports the profile to a readable JSON file or imports one into it, listing every change for confirmation first ([docs/PROFILE-FILES.md](docs/PROFILE-FILES.md)).
 
 **Auto-switch panel** - Yes, just like Swarm used to do on MS Windows. With NewNyth, you can configure up to 10 application bindings per profile. Click "Capture" and then click any application window - its class name is automatically captured. When auto-switch is enabled, the mouse profile changes automatically as you focus different windows. Optional default profile used when no bound app is active, display names for each profile (shown in notifications), and a desktop notifications switch to silence the pop-ups. (Requires KDE Plasma on Wayland: the tracker drives KWin's scripting API, so other compositors and X11 are not supported. Outside KDE use the Mini switcher to change profiles by hand.)
 
@@ -285,7 +285,8 @@ nythctl buttons set -p 3 side_2 open_application --command kate
 nythctl buttons set --help   # every action and key name
 ```
 
-Saving and restoring whole profiles:
+Saving and restoring whole profiles (also on the GUI's Advanced tab,
+under **Profile file**):
 
 ```bash
 nythctl export -p 2 gaming.json        # settings, buttons, name

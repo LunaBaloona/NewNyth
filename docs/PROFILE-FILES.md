@@ -1,9 +1,15 @@
 # NewNyth profile files
 
-`nythctl export` saves one mouse profile as a readable JSON file, and
-`nythctl import` writes such a file to a profile slot. Use them to back
-up profiles, move a profile to another slot, share a setup, or keep
+A profile file holds one mouse profile as readable JSON. Use them to
+back up profiles, move a profile to another slot, share a setup, or keep
 profiles under version control.
+
+**In the GUI:** open the **Advanced** tab for the profile you want and
+use the **Profile file** card at the bottom. **Export profile N…** saves
+it; **Import into profile N…** opens a file, lists every change it
+would make, and writes only when you press **Import**.
+
+**On the command line:**
 
 ```bash
 nythctl export -p 2 gaming.json          # slot 2 to a file
@@ -11,9 +17,9 @@ nythctl import -p 4 gaming.json --dry-run  # list what would change
 nythctl import -p 4 gaming.json          # write it to slot 4
 ```
 
-An import checks the whole file before anything is written. If any
-value is wrong, every problem is listed with the field it is in, and
-nothing changes on the mouse.
+Either way, an import checks the whole file before anything is
+written. If any value is wrong, every problem is listed with the field
+it is in, and nothing changes on the mouse.
 
 ## What is in a file
 

@@ -14,6 +14,7 @@ mod autoswitch;
 mod buttons;
 mod guards;
 mod lighting;
+mod profile_files;
 mod settings;
 mod tcu;
 
@@ -175,6 +176,13 @@ pub struct NythConfigApp {
     capturing_for: Option<(u8, usize)>,
     /// Open TCU surface-calibration wizard (Advanced tab).
     tcu_wizard: Option<TcuWizard>,
+    /// A file dialogue (profile export/import) is open on its helper
+    /// thread; its result arrives here.
+    file_dialog: Option<std::sync::mpsc::Receiver<profile_files::FilePick>>,
+    /// Import waiting for confirmation (Advanced tab, Profile file card).
+    import_prompt: Option<profile_files::ImportPrompt>,
+    /// Status line to show once an import's button write succeeds.
+    import_note: Option<(u8, String)>,
     /// Open DCU keep-or-revert dialogue (Advanced tab).
     dcu_keep: Option<DcuKeep>,
     /// Profile clicked in the bar while edits are pending: held here
@@ -247,6 +255,9 @@ impl NythConfigApp {
             capturing_for: None,
             tcu_wizard: None,
             dcu_keep: None,
+            file_dialog: None,
+            import_prompt: None,
+            import_note: None,
             switch_prompt: None,
             close_prompt: false,
             quitting: false,
@@ -570,7 +581,10 @@ impl NythConfigApp {
                     if let Err(e) = self.state.save_openers() {
                         log::warn!("Could not save openers config: {}", e);
                     }
-                    self.set_status(format!("Profile {} buttons saved", index + 1), ctx);
+                    match self.import_note.take() {
+                        Some((i, note)) if i == index => self.set_status(note, ctx),
+                        _ => self.set_status(format!("Profile {} buttons saved", index + 1), ctx),
+                    }
                     if let Some(after) = chain {
                         self.save_step(after, ctx);
                     }
@@ -655,6 +669,7 @@ impl NythConfigApp {
 
         // Results from the device thread first, so this frame shows them.
         self.drain_outcomes(&ctx);
+        self.poll_file_dialog(&ctx);
 
         // Unsaved-edit guard for the window close button: eframe would quit
         // without asking, so cancel the close while edits are pending and
@@ -945,6 +960,7 @@ impl NythConfigApp {
         // when closed.
         self.ui_tcu_wizard(&ctx);
         self.ui_dcu_keep(&ctx);
+        self.ui_import_prompt(&ctx);
         self.ui_switch_confirm(&ctx);
         self.ui_close_confirm(&ctx);
     }

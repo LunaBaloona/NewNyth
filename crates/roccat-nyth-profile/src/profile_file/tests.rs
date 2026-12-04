@@ -485,3 +485,31 @@ fn documented_example_matches_the_format() {
         assert!(action_to_device(&action).is_ok(), "{name}");
     }
 }
+
+#[test]
+fn a_checked_import_compares_in_normal_spelling() {
+    let base = ProfileFile::new(
+        Some("Work".into()),
+        Settings::from_device(&default_settings()),
+        Buttons::from_device(&bytemuck::Zeroable::zeroed(), |_| None),
+    );
+    let mut typed = base.clone();
+    typed.name = None;
+    typed.settings.polling_rate = "500 Hz".into();
+    typed.buttons.standard.side_1 = ButtonAction {
+        action: "Shortcut".into(),
+        shortcut: Some("Ctrl+C".into()),
+        command: None,
+        data: None,
+    };
+    let device = typed.to_device().unwrap();
+    let view = device.to_file(Some("Work".into()));
+    // Only the shortcut is a real change; spelling and the kept name are not.
+    assert_eq!(
+        changes(&base, &view),
+        vec![
+            "buttons.standard.side_1.action: \"disabled\" -> \"shortcut\"".to_string(),
+            "buttons.standard.side_1.shortcut: none -> \"ctrl+c\"".to_string(),
+        ]
+    );
+}

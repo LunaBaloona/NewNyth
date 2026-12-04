@@ -636,6 +636,25 @@ pub struct DeviceProfile {
     pub name: Option<String>,
 }
 
+impl DeviceProfile {
+    /// The profile as a file again, every value in its normal spelling
+    /// ("1000 Hz" becomes "1000hz", "Ctrl+C" becomes "ctrl+c"), for
+    /// comparing with what a slot holds. Without a name of its own it
+    /// keeps `current_name`, as an import does.
+    pub fn to_file(&self, current_name: Option<String>) -> ProfileFile {
+        ProfileFile::new(
+            self.name.clone().or(current_name),
+            Settings::from_device(&self.settings),
+            Buttons::from_device(&self.buttons, |i| {
+                self.commands
+                    .iter()
+                    .find(|(b, _)| usize::from(*b) == i)
+                    .map(|(_, c)| c.clone())
+            }),
+        )
+    }
+}
+
 impl ProfileFile {
     /// A file describing one profile.
     pub fn new(name: Option<String>, settings: Settings, buttons: Buttons) -> Self {
@@ -806,9 +825,19 @@ fn leaves(value: &serde_json::Value, path: String, out: &mut Vec<(String, String
     }
 }
 
-/// The differences between two serialisable values, one line each:
-/// `path: old -> new` (a missing side shows as `none`).
-pub fn changes<V: Serialize>(old: &V, new: &V) -> Vec<String> {
+/// One difference between two values: the field's path (`.`-separated,
+/// list positions 1-based as `[n]`) and its JSON text on each side
+/// (`None` where the field is absent).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub path: String,
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+
+/// Every field that differs between two serialisable values, in field
+/// order.
+pub fn change_list<V: Serialize>(old: &V, new: &V) -> Vec<Change> {
     let flat = |v: &V| {
         let mut out = Vec::new();
         leaves(
@@ -822,21 +851,34 @@ pub fn changes<V: Serialize>(old: &V, new: &V) -> Vec<String> {
     let find = |list: &[(String, String)], path: &str| {
         list.iter().find(|(p, _)| p == path).map(|(_, v)| v.clone())
     };
-    let mut paths: Vec<&String> = old.iter().chain(new.iter()).map(|(p, _)| p).collect();
-    paths.dedup();
     let mut seen = std::collections::HashSet::new();
-    paths
-        .into_iter()
+    old.iter()
+        .chain(new.iter())
+        .map(|(p, _)| p)
         .filter(|p| seen.insert(p.as_str()))
         .filter_map(|p| {
             let (a, b) = (find(&old, p), find(&new, p));
-            (a != b).then(|| {
-                format!(
-                    "{p}: {} -> {}",
-                    a.as_deref().unwrap_or("none"),
-                    b.as_deref().unwrap_or("none")
-                )
+            (a != b).then(|| Change {
+                path: p.clone(),
+                old: a,
+                new: b,
             })
+        })
+        .collect()
+}
+
+/// The differences as text, one line each: `path: old -> new` (a
+/// missing side shows as `none`).
+pub fn changes<V: Serialize>(old: &V, new: &V) -> Vec<String> {
+    change_list(old, new)
+        .into_iter()
+        .map(|c| {
+            format!(
+                "{}: {} -> {}",
+                c.path,
+                c.old.as_deref().unwrap_or("none"),
+                c.new.as_deref().unwrap_or("none")
+            )
         })
         .collect()
 }

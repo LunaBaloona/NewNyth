@@ -882,20 +882,8 @@ fn cmd_import(number: u8, file: &str, dry_run: bool) -> CmdResult {
         opener(&openers, index),
         names.get(index).map(str::to_string),
     )?;
-    // The file's own view, with the name it would leave behind (a file
-    // without a name keeps the current one).
-    let mut incoming = doc.clone();
-    incoming.name = device.name.clone().or_else(|| current.name.clone());
-    // Compare the normalised values ("1000 Hz" and "1000hz", "Ctrl+C"
-    // and "ctrl+c" are the same), so only real changes are listed.
-    incoming.settings = Settings::from_device(&device.settings);
-    incoming.buttons = Buttons::from_device(&device.buttons, |i| {
-        device
-            .commands
-            .iter()
-            .find(|(b, _)| usize::from(*b) == i)
-            .map(|(_, c)| c.clone())
-    });
+    // Compare normalised values, so only real changes are listed.
+    let incoming = device.to_file(current.name.clone());
     let lines = profile_file::changes(&current, &incoming);
     if report_changes(number, &lines, dry_run).is_none() || dry_run {
         return Ok(());

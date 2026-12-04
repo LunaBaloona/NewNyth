@@ -31,6 +31,8 @@ bytemuck = { version = "1", features = ["derive"] }
 clap = { version = "4", features = ["derive", "string"] }
 zbus = "5"
 serde = { version = "1", features = ["derive"] }
+# Native file dialogues through the XDG desktop portal (no GTK needed).
+rfd = "0.18"
 # preserve_order: JSON output (nythctl --json, change lists) keeps the
 # documented field order instead of sorting keys.
 serde_json = { version = "1", features = ["preserve_order"] }

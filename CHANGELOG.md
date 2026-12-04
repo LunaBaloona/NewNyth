@@ -29,10 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name, such as `ctrl+c`, and open-application commands). Each change
   is listed field by field, and `--dry-run` shows the list without
   writing.
-- `nythctl export` and `nythctl import` save a whole profile (settings,
-  both button layers, commands and name) to a readable JSON file and
-  write it back to any slot. An import checks the whole file first and
-  changes nothing if a value is wrong. The format is described in
+- Profile files: save a whole profile (settings, both button layers,
+  commands and name) to a readable JSON file and load it back into any
+  slot, from the new "Profile file" card on the GUI's Advanced tab or
+  with `nythctl export` and `nythctl import`. An import first lists
+  every change for confirmation, and changes nothing if a value in the
+  file is wrong. The format is described in
   `docs/PROFILE-FILES.md` and covered by the stability promise.
 - `--json` output for `nythctl status`, `profile get`, `settings`,
   `buttons`, `firmware` and `detect`, for scripts.
