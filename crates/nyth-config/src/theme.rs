@@ -1,12 +1,12 @@
 //! Swarm-inspired visual theme: charcoal surfaces, cyan accents, Play font.
 //!
-//! Colors are sampled roughly from the original Roccat Swarm screenshots
+//! Colours are sampled roughly from the original Roccat Swarm screenshots
 //! (see `images/` in the workspace); the "family" is the point, not exact
 //! reproduction. Gradients/photoreal shading are deliberately out of scope —
-//! egui does flat colors well and that reads as "Swarm-like" already.
+//! egui does flat colours well and that reads as "Swarm-like" already.
 //!
 //! The Ubuntu font (Ubuntu Font Licence 1.0, bundled in `assets/fonts/`,
-//! license alongside) gives the UI a softer, rounder read than egui's
+//! licence alongside) gives the UI a softer, rounder read than egui's
 //! default; it is also the family the original Swarm era loved on Linux.
 //!
 //! The positioning and alignment rules this module encodes (centring,
@@ -60,7 +60,7 @@ const HEADER_HEIGHT_TALL: f32 = 46.0;
 /// carries a widget (room for one small icon button plus a margin).
 const HEADER_LEFT_W: f32 = 34.0;
 
-/// Apply fonts and colors to the given context. Call once at startup,
+/// Apply fonts and colours to the given context. Call once at startup,
 /// before any widgets are drawn.
 pub fn apply(ctx: &egui::Context) {
     load_fonts(ctx);
@@ -91,7 +91,7 @@ fn apply_colors(ctx: &egui::Context) {
     // Swarm is a dark application; don't follow the system preference.
     ctx.set_theme(egui::ThemePreference::Dark);
 
-    // Keep egui's default spacing/sizes; only restyle colors.
+    // Keep egui's default spacing/sizes; only restyle colours.
     let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
     let mut v = egui::Visuals::dark();
 
@@ -466,7 +466,7 @@ pub fn centered_row_sized<R>(
 }
 
 /// A centred pair of buttons, e.g. the answers in the calibration
-/// dialogs. [`centered_row`] centres its fixed-width strip but packs the
+/// dialogues. [`centered_row`] centres its fixed-width strip but packs the
 /// buttons against the strip's left edge, so a narrower group visibly
 /// drifts left; here each button instead gets one half of the row - the
 /// first laid out right-to-left into the left half, the second

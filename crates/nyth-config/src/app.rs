@@ -31,8 +31,8 @@ pub enum Section {
 /// answer within 8 s and waits 15 s.
 const TCU_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// How long the "Keep settings?" dialogs wait before reverting. The
-/// original uses a 20 s timeout dialog for both the calibration keep
+/// How long the "Keep settings?" dialogues wait before reverting. The
+/// original uses a 20 s timeout dialogue for both the calibration keep
 /// question and the lift-off distance keep question.
 const KEEP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -75,16 +75,16 @@ enum TcuWizardStage {
     },
 }
 
-/// Open "Keep settings?" revert dialog after a lift-off distance write.
+/// Open "Keep settings?" revert dialogue after a lift-off distance write.
 ///
-/// The device applies distance changes immediately, so the dialog owns
+/// The device applies distance changes immediately, so the dialogue owns
 /// the undo: `previous` is written back on Revert, on closing the
 /// window, or when the countdown runs out, mirroring the original
 /// `dcu_changed_cb`.
 struct DcuKeep {
-    /// Setting the dialog asks about (currently applied on the device).
+    /// Setting the dialogue asks about (currently applied on the device).
     applied: DistanceControl,
-    /// Setting written back when the dialog reverts.
+    /// Setting written back when the dialogue reverts.
     previous: DistanceControl,
     started: std::time::Instant,
 }
@@ -175,14 +175,14 @@ pub struct NythConfigApp {
     capturing_for: Option<(u8, usize)>,
     /// Open TCU surface-calibration wizard (Advanced tab).
     tcu_wizard: Option<TcuWizard>,
-    /// Open DCU keep-or-revert dialog (Advanced tab).
+    /// Open DCU keep-or-revert dialogue (Advanced tab).
     dcu_keep: Option<DcuKeep>,
     /// Profile clicked in the bar while edits are pending: held here
     /// until the user answers Save / Discard / Cancel.
     switch_prompt: Option<u8>,
     /// Set when a window close was intercepted because edits are pending.
     close_prompt: bool,
-    /// Set once the guard dialog answered "quit": lets the close request
+    /// Set once the guard dialogue answered "quit": lets the close request
     /// through even though the dirty flags may still be set.
     quitting: bool,
     /// Auto-switch card whose header name field is open (pencil button).
@@ -405,7 +405,7 @@ impl NythConfigApp {
     /// profile's settings, then its buttons (each step continues from its
     /// outcome), then the auto-switch config file, then runs `after`. A
     /// failed step stops the chain with the error in the status bar, so
-    /// the guard dialog stays open and nothing is lost.
+    /// the guard dialogue stays open and nothing is lost.
     fn save_step(&mut self, after: After, ctx: &egui::Context) {
         if self.settings_dirty && self.pending_settings.is_some() {
             self.submit_settings(Some(after));
@@ -429,7 +429,7 @@ impl NythConfigApp {
                 }
             }
         }
-        // Only finish what the user still wants: the guard dialog may have
+        // Only finish what the user still wants: the guard dialogue may have
         // been cancelled while the writes were running.
         match after {
             After::Switch(target) if self.switch_prompt == Some(target) => {
@@ -659,7 +659,7 @@ impl NythConfigApp {
         // Unsaved-edit guard for the window close button: eframe would quit
         // without asking, so cancel the close while edits are pending and
         // let `ui_close_confirm` decide what happens next. `quitting` marks
-        // an answered dialog: its own close request must not be re-cancelled.
+        // an answered dialogue: its own close request must not be re-cancelled.
         if ctx.input(|i| i.viewport().close_requested()) {
             if self.has_unsaved() && !self.quitting {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

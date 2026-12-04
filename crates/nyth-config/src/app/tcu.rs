@@ -33,7 +33,7 @@ impl NythConfigApp {
         self.daemon.submit(Call::IsRunning, DaemonThen::TcuStart);
     }
 
-    /// The keep dialog was answered with "Keep": commit the new data.
+    /// The keep dialogue was answered with "Keep": commit the new data.
     fn tcu_accept(&mut self) {
         self.tcu_send(
             TcuOp::Accept,
@@ -43,7 +43,7 @@ impl NythConfigApp {
     }
 
     /// Discard the calibration (Discard button, mid-test Cancel, or an
-    /// unanswered keep dialog).
+    /// unanswered keep dialogue).
     fn tcu_discard(&mut self, why: &'static str) {
         self.tcu_send(
             TcuOp::Cancel,
@@ -53,7 +53,7 @@ impl NythConfigApp {
     }
 
     /// Window X: cancel whatever handshake is pending, then close. This
-    /// is the teardown the C original forgets when its calibration dialog is
+    /// is the teardown the C original forgets when its calibration dialogue is
     /// closed mid-calibration. A step already on its way settles the
     /// handshake itself, except Start, which still needs the cancel
     /// (queued behind it, so it reaches the mouse second).
@@ -236,7 +236,7 @@ impl NythConfigApp {
                     TcuWizardStage::Intro => {
                         // `.strong()` renders in the theme's accent blue
                         // (egui paints strong text with the active-widget
-                        // colour), matching the dialogs' question lines.
+                        // colour), matching the dialogues' question lines.
                         ui.label(
                             egui::RichText::new(
                                 "The tracking unit can only be switched on by \

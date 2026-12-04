@@ -1,12 +1,12 @@
-//! Unsaved-edit guards: the dialogs shown before a profile switch or a
+//! Unsaved-edit guards: the dialogues shown before a profile switch or a
 //! window close would drop pending edits.
 
 use super::*;
 
 impl NythConfigApp {
-    // ─── Unsaved-edit guard dialogs ───────────────────────────────────
+    // ─── Unsaved-edit guard dialogues ───────────────────────────────────
 
-    /// Guard dialog for the profile bar: switching profiles reloads the
+    /// Guard dialogue for the profile bar: switching profiles reloads the
     /// editor from the cached profile data and would silently drop unsaved
     /// settings or button edits.
     pub(super) fn ui_switch_confirm(&mut self, ctx: &egui::Context) {
@@ -62,7 +62,7 @@ impl NythConfigApp {
         }
         if save_and_switch {
             // The writes run on the device thread; the switch happens once
-            // they all succeed. On a failed write the dialog stays open on
+            // they all succeed. On a failed write the dialogue stays open on
             // the current profile and the status bar shows the error.
             self.save_step(After::Switch(target), ctx);
         } else if discard_and_switch {
@@ -72,7 +72,7 @@ impl NythConfigApp {
 
     /// Answer to the switch guard: move the editor to `target` and apply
     /// the same Auto-apply follow-through the plain profile-bar click does
-    /// (that check runs in the click's own frame, which the dialog answer
+    /// (that check runs in the click's own frame, which the dialogue answer
     /// comes after). Without this the device would keep the old profile
     /// while the GUI shows the new one.
     pub(super) fn perform_profile_switch(&mut self, target: u8) {
@@ -84,9 +84,9 @@ impl NythConfigApp {
         }
     }
 
-    /// Guard dialog for a window close intercepted in `ui`: saving quits
+    /// Guard dialogue for a window close intercepted in `ui`: saving quits
     /// only after every pending edit reaches the device or a config file,
-    /// discarding quits at once, and closing the dialog keeps editing.
+    /// discarding quits at once, and closing the dialogue keeps editing.
     pub(super) fn ui_close_confirm(&mut self, ctx: &egui::Context) {
         if !self.close_prompt {
             return;

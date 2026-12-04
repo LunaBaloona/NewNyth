@@ -184,7 +184,7 @@ config file formats - is frozen for all of 1.x
   tooltips showing the profile names.
 - Step-by-step wizard for the TCU surface calibration, driving the
   one-shot daemon handshake.
-- A keep/discard dialog after a new DCU lift-off distance is measured.
+- A keep/discard dialogue after a new DCU lift-off distance is measured.
 
 ### Fixed
 

@@ -13,7 +13,7 @@
 //!
 //! Every job carries a caller-chosen tag that comes back with its
 //! outcome, so the window knows what to do next (finish a save chain,
-//! open the keep dialog, ...) without tracking queue positions.
+//! open the keep dialogue, ...) without tracking queue positions.
 
 use std::sync::mpsc;
 
@@ -75,7 +75,7 @@ pub enum Job {
     /// Set the lift-off distance. With `only_if_changed`, the current
     /// value is read first and nothing is written when it already matches
     /// (a click on the Advanced tab); without, the write is unconditional
-    /// (the keep dialog's revert).
+    /// (the keep dialogue's revert).
     SetDistance {
         target: DistanceControl,
         only_if_changed: bool,

@@ -108,7 +108,7 @@ cleanup.
 ## If something goes wrong after publishing
 
 - A typo in the notes: edit the release page directly.
-- A broken artifact: fix it on `main` and cut the next patch version.
+- A broken artefact: fix it on `main` and cut the next patch version.
   Keep the old release visible with a short note pointing at the
   replacement, so nobody installs the broken package by accident.
 
@@ -149,7 +149,7 @@ Passphrase: $PASS
 EOF
 unset PASS
 
-# Note the fingerprint, then export the armored private key.
+# Note the fingerprint, then export the ASCII-armoured private key.
 gpg --list-secret-keys "NewNyth Repo Signing"
 gpg --armor --export-secret-keys FINGERPRINT > newnyth-repo-key.asc
 ```

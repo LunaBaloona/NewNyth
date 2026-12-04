@@ -1,6 +1,6 @@
 //! The Advanced tab: separate-axis sensitivity, polling rate, tracking
 //! control unit and lift-off distance, plus the lift-off keep-or-revert
-//! dialog.
+//! dialogue.
 
 use super::*;
 
@@ -233,7 +233,7 @@ impl NythConfigApp {
                                     // the device thread live-reads the old
                                     // value, skips when it already matches,
                                     // writes the new one; the outcome then
-                                    // opens the keep-or-revert dialog.
+                                    // opens the keep-or-revert dialogue.
                                     self.submit(
                                         Job::SetDistance {
                                             target: d,
@@ -263,10 +263,10 @@ impl NythConfigApp {
         }
     }
 
-    // ─── DCU keep-or-revert dialog ────────────────────────────────────
+    // ─── DCU keep-or-revert dialogue ────────────────────────────────────
 
-    /// Pump and draw the "Keep settings?" dialog for a lift-off
-    /// distance change, mirroring the original 20 s timeout dialog:
+    /// Pump and draw the "Keep settings?" dialogue for a lift-off
+    /// distance change, mirroring the original 20 s timeout dialogue:
     /// Revert, closing the window, or simply not answering all restore
     /// the previous setting.
     pub(super) fn ui_dcu_keep(&mut self, ctx: &egui::Context) {
@@ -278,7 +278,7 @@ impl NythConfigApp {
         let previous = keep.previous;
         let left = countdown_left(keep.started, KEEP_TIMEOUT);
 
-        // Running out of time answers the dialog with "Revert".
+        // Running out of time answers the dialogue with "Revert".
         #[derive(Clone, Copy, PartialEq)]
         enum Answer {
             None,
