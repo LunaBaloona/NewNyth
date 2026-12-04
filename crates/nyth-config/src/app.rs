@@ -7,7 +7,7 @@ use roccat_nyth_hid::protocol::*;
 
 use crate::daemon::{Call, DaemonLink, Reply};
 use crate::device::{Job, Outcome, TcuOp, Worker};
-use crate::state::{ASSIGNABLE_BUTTON_TYPES, DeviceState, HID_KEYS, hid_key_name};
+use crate::state::{ASSIGNABLE_BUTTON_TYPES, DeviceState, hid_key_name};
 
 mod advanced;
 mod autoswitch;
