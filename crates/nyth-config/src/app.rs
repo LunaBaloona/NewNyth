@@ -5,6 +5,7 @@ use eframe::egui;
 use roccat_nyth_hid::display;
 use roccat_nyth_hid::protocol::*;
 
+use crate::daemon::{Call, DaemonLink, Reply};
 use crate::device::{Job, Outcome, TcuOp, Worker};
 use crate::state::{ASSIGNABLE_BUTTON_TYPES, DeviceState, HID_KEYS, hid_key_name};
 
@@ -50,6 +51,8 @@ struct TcuWizard {
 
 enum TcuWizardStage {
     Intro,
+    /// Checking that the daemon runs before the handshake starts.
+    Checking,
     /// Waiting for the calibration event; `started` drives the timeout.
     Testing {
         started: std::time::Instant,
@@ -122,10 +125,25 @@ enum Then {
     DcuReverted,
 }
 
+/// Tag on each daemon call: what the window does with the reply.
+enum DaemonThen {
+    /// A config save inside a save chain: a failed nudge is only logged
+    /// (the daemon still picks the file up on its next poll).
+    Quiet,
+    /// A config save the user just made: show `saved` in the status bar,
+    /// or say the daemon will catch up when the nudge fails.
+    Report { saved: &'static str },
+    /// The calibration wizard's Start: begin the handshake if the daemon
+    /// is running.
+    TcuStart,
+}
+
 pub struct NythConfigApp {
     state: DeviceState,
     /// The device thread; every read and write of the mouse goes there.
     worker: Worker<Then>,
+    /// The daemon thread; every D-Bus call to nythd goes there.
+    daemon: DaemonLink<DaemonThen>,
     /// Jobs in flight that the user is waiting for (everything but the
     /// poll). Device controls are disabled while it is non-zero.
     user_jobs: usize,
@@ -188,13 +206,24 @@ impl NythConfigApp {
             move || wake_ctx.request_repaint(),
         );
         worker.submit(Job::Load, Then::Loaded { initial: true });
-        Self::build(DeviceState::disconnected(), worker, true)
+        let wake_ctx = cc.egui_ctx.clone();
+        let daemon = DaemonLink::spawn(crate::daemon::session_bus, move || {
+            wake_ctx.request_repaint()
+        });
+        Self::build(DeviceState::disconnected(), worker, daemon, true)
     }
 
-    /// The window around `state`, with `worker` doing its device I/O.
-    /// `loading` means a [`Job::Load`] is already in flight.
-    fn build(state: DeviceState, worker: Worker<Then>, loading: bool) -> Self {
+    /// The window around `state`, with `worker` doing its device I/O and
+    /// `daemon` its D-Bus calls. `loading` means a [`Job::Load`] is
+    /// already in flight.
+    fn build(
+        state: DeviceState,
+        worker: Worker<Then>,
+        daemon: DaemonLink<DaemonThen>,
+        loading: bool,
+    ) -> Self {
         Self {
+            daemon,
             pending_settings: None,
             pending_buttons: None,
             state,
@@ -311,6 +340,57 @@ impl NythConfigApp {
             }
             self.on_outcome(then, outcome, ctx);
         }
+        while let Some((then, reply)) = self.daemon.try_recv() {
+            self.on_daemon_reply(then, reply, ctx);
+        }
+    }
+
+    /// Tell the daemon a config file changed, without waiting for it.
+    fn nudge_daemon(&mut self, then: DaemonThen) {
+        self.daemon.submit(Call::ConfigChanged, then);
+    }
+
+    /// Work still on a background thread that a quit must not cut off.
+    fn background_work(&self) -> bool {
+        self.worker.in_flight() > 0 || self.daemon.in_flight() > 0
+    }
+
+    fn on_daemon_reply(&mut self, then: DaemonThen, reply: Reply, ctx: &egui::Context) {
+        match (then, reply) {
+            (DaemonThen::Quiet, Reply::ConfigChanged(Err(e))) => {
+                log::warn!("Saved, but could not notify daemon: {e}");
+            }
+            (DaemonThen::Report { saved }, Reply::ConfigChanged(result)) => match result {
+                Ok(()) => self.set_status(saved, ctx),
+                Err(e) => {
+                    log::warn!("Saved, but could not notify daemon: {e}");
+                    self.set_status(
+                        "Saved - daemon unreachable, it will reload the file shortly",
+                        ctx,
+                    );
+                }
+            },
+            (DaemonThen::TcuStart, Reply::IsRunning(running)) => {
+                // The wizard may have been closed while the check ran.
+                let waiting = self
+                    .tcu_wizard
+                    .as_ref()
+                    .is_some_and(|w| matches!(w.stage, TcuWizardStage::Checking));
+                if !waiting {
+                    return;
+                }
+                if running {
+                    DeviceState::start_tcu_watch();
+                    self.tcu_send(TcuOp::Start, "Starting the test…", Then::TcuStarted);
+                } else {
+                    self.tcu_show_done(
+                        "The nythd service must be running to detect the end of the test.\n\
+                         Start it with: systemctl --user start nythd",
+                    );
+                }
+            }
+            _ => {}
+        }
     }
 
     fn load_pending_from_profile(&mut self) {
@@ -393,9 +473,7 @@ impl NythConfigApp {
                     self.autoswitch_dirty = false;
                     // Same contract as the auto-switch save bar: a failed
                     // nudge only delays pickup via the daemon's mtime poll.
-                    if let Err(e) = DeviceState::notify_daemon_config_changed() {
-                        log::warn!("Saved, but could not notify daemon: {}", e);
-                    }
+                    self.nudge_daemon(DaemonThen::Quiet);
                 }
                 Err(e) => {
                     self.set_status(format!("Error: {}", e), ctx);
@@ -638,14 +716,14 @@ impl NythConfigApp {
             if self.has_unsaved() && !self.quitting {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.close_prompt = true;
-            } else if self.worker.in_flight() > 0 {
-                // Never cut a device write off half way: close once the
-                // worker is idle (it wakes us when each job finishes).
+            } else if self.background_work() {
+                // Never cut a device write off half way: close once both
+                // threads are idle (they wake us when each job finishes).
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.quit_when_idle = true;
             }
         }
-        if self.quit_when_idle && self.worker.in_flight() == 0 {
+        if self.quit_when_idle && !self.background_work() {
             self.quit_when_idle = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -1344,16 +1422,12 @@ impl NythConfigApp {
     /// "Start" on the intro page: arm the daemon watch, then open the
     /// handshake. The daemon owns the event endpoints, so without it
     /// the completion event could never reach the wizard.
+    /// The check runs on the daemon thread; `on_daemon_reply` continues.
     fn tcu_start_test(&mut self) {
-        if !DeviceState::daemon_alive() {
-            self.tcu_show_done(
-                "The nythd service must be running to detect the end of the test.\n\
-                 Start it with: systemctl --user start nythd",
-            );
-            return;
-        }
-        DeviceState::start_tcu_watch();
-        self.tcu_send(TcuOp::Start, "Starting the test…", Then::TcuStarted);
+        self.tcu_wizard = Some(TcuWizard {
+            stage: TcuWizardStage::Checking,
+        });
+        self.daemon.submit(Call::IsRunning, DaemonThen::TcuStart);
     }
 
     /// The keep dialog was answered with "Keep": commit the new data.
@@ -1610,6 +1684,11 @@ impl NythConfigApp {
                         if discard {
                             action = WizardAction::Discard;
                         }
+                    }
+                    TcuWizardStage::Checking => {
+                        ui.label("Checking the nythd service…");
+                        ui.add_space(8.0);
+                        ui.spinner();
                     }
                     TcuWizardStage::Working { label, .. } => {
                         ui.label(*label);
@@ -2481,23 +2560,13 @@ impl NythConfigApp {
         {
             self.state.app_settings.notifications = notifications;
             match self.state.save_settings() {
-                Ok(()) => match DeviceState::notify_daemon_config_changed() {
-                    Ok(()) => self.set_status(
-                        if notifications {
-                            "Desktop notifications enabled"
-                        } else {
-                            "Desktop notifications disabled"
-                        },
-                        ctx,
-                    ),
-                    Err(e) => {
-                        log::warn!("Saved, but could not notify daemon: {e}");
-                        self.set_status(
-                            "Saved - daemon unreachable, it will reload the file shortly",
-                            ctx,
-                        );
-                    }
-                },
+                Ok(()) => self.nudge_daemon(DaemonThen::Report {
+                    saved: if notifications {
+                        "Desktop notifications enabled"
+                    } else {
+                        "Desktop notifications disabled"
+                    },
+                }),
                 Err(e) => self.set_status(format!("Could not save settings: {e}"), ctx),
             }
         }
@@ -2926,16 +2995,9 @@ impl NythConfigApp {
                     // Tell the daemon to reload config. If the nudge
                     // fails the daemon still picks the file up via its
                     // mtime watch, but say so instead of staying quiet.
-                    match DeviceState::notify_daemon_config_changed() {
-                        Ok(()) => self.set_status("Auto-switch settings saved", ctx),
-                        Err(e) => {
-                            log::warn!("Saved, but could not notify daemon: {}", e);
-                            self.set_status(
-                                "Saved - daemon unreachable, it will reload the file shortly",
-                                ctx,
-                            );
-                        }
-                    }
+                    self.nudge_daemon(DaemonThen::Report {
+                        saved: "Auto-switch settings saved",
+                    });
                 }
                 Err(e) => self.set_status(format!("Error saving: {}", e), ctx),
             }
@@ -2994,5 +3056,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod daemon_tests;
 #[cfg(test)]
 mod preview;
