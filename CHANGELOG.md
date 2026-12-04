@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the top and wider, even gaps, and all cards in a row share one height.
   The card of the profile active on the mouse is outlined in the accent
   colour and follows the mouse when it switches.
+- Saving auto-switch settings, switching desktop notifications on or
+  off and starting the surface-calibration wizard no longer pause the
+  window while it reaches the daemon over D-Bus: those calls run in the
+  background too, and the wizard shows "Checking the nythd service"
+  while it waits.
 
 ## [1.0.0] - 2026-11-27
 
