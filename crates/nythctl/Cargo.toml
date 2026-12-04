@@ -14,5 +14,9 @@ path = "src/main.rs"
 roccat-nyth-hid = { path = "../roccat-nyth-hid" }
 roccat-nyth-profile = { path = "../roccat-nyth-profile" }
 clap.workspace = true
+serde_json.workspace = true
 log.workspace = true
 env_logger.workspace = true
+
+[dev-dependencies]
+bytemuck.workspace = true
