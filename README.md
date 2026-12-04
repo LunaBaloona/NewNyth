@@ -26,7 +26,7 @@ Note that because I started this for my own use, it's built for use on KDE and W
 - **Profile auto-switch:** Automatically switches the mouse profile when you focus different application windows (in KDE Plasma, on Wayland)
 - **Mini switcher** (`newnyth-mini`): a small floating window with quick profile switch buttons. Useful if you don't have KDE or Wayland, or just want to manually switch profiles.
 - **Background daemon** (`nythd`): Reads hardware events, handles media keys, launches applications from button presses, emits D-Bus signals.
-- **CLI tool** (`nythctl`): device status, profile switching and driver-mode control for scripts and automations. Writing settings (CPI, lighting, buttons) is GUI-only for now.
+- **CLI tool** (`nythctl`): device status, profile switching, settings and button changes, profile export/import to readable JSON files, and `--json` output for scripts and automations.
 - **Systemd user service**: Starts automatically on login
 
 ## Supported hardware:
@@ -273,6 +273,32 @@ nythctl reset [-y]          # Factory reset
 nythctl --version           # Print version
 ```
 
+Changing settings and buttons (each change is listed field by field;
+add `--dry-run` to see the list without writing anything):
+
+```bash
+nythctl settings set -p 2 --cpi 2=1600 --active-level 2
+nythctl settings set --sensitivity -2 --polling-rate 1000
+nythctl settings set --effect breathing --logo-colour '#ff8800'
+nythctl buttons set side_1 shortcut --shortcut ctrl+c
+nythctl buttons set -p 3 side_2 open_application --command kate
+nythctl buttons set --help   # every action and key name
+```
+
+Saving and restoring whole profiles:
+
+```bash
+nythctl export -p 2 gaming.json        # settings, buttons, name
+nythctl import -p 4 gaming.json --dry-run
+nythctl import -p 4 gaming.json        # checks the whole file first
+```
+
+The file is readable JSON, described in
+[docs/PROFILE-FILES.md](docs/PROFILE-FILES.md). For scripts, `--json`
+prints `status`, `profile get`, `settings`, `buttons`, `firmware` and
+`detect` as JSON (`settings` and `buttons` use the same layout as the
+profile file).
+
 ### D-Bus interface
 
 `nythd` exposes `org.roccat.Nyth` on the session bus at `/org/roccat/Nyth`:
@@ -403,8 +429,9 @@ a surprise:
   but nothing acts on them yet.
 - **Auto-switch is KDE Plasma (KWin) only**, by design (see the
   Auto-switch panel above). Elsewhere, use the Mini switcher.
-- **`nythctl` is read-and-switch only**: it can show status and switch
-  profiles, not write CPI/lighting/button changes.
+- **Profile files leave macros out.** A button set to `macro` keeps
+  that action on export and import, but the macro's keystrokes stay on
+  the mouse and are not in the file.
 
 If one of these blocks you, say so in the
 [issue tracker](https://github.com/LunaBaloona/NewNyth/issues).

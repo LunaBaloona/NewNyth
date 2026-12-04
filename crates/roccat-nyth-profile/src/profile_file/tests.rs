@@ -463,3 +463,25 @@ fn changes_list_only_what_differs() {
     );
     assert!(changes(&old, &old).is_empty());
 }
+
+/// The example in docs/PROFILE-FILES.md stays a real profile: its
+/// settings parse and check, and its buttons are real actions.
+#[test]
+fn documented_example_matches_the_format() {
+    let doc = include_str!("../../../../docs/PROFILE-FILES.md");
+    let start = doc.find("```json\n").expect("example block") + "```json\n".len();
+    let end = start + doc[start..].find("```").expect("end of example");
+    let value: serde_json::Value = serde_json::from_str(&doc[start..end]).unwrap();
+    assert_eq!(value["format"], FORMAT);
+    assert_eq!(value["version"], VERSION);
+    let settings: Settings = serde_json::from_value(value["settings"].clone()).unwrap();
+    assert!(settings.to_device().is_ok());
+    for (name, button) in value["buttons"]["standard"].as_object().unwrap() {
+        if name == "..." {
+            continue;
+        }
+        assert!(BUTTON_NAMES.contains(&name.as_str()), "{name}");
+        let action: ButtonAction = serde_json::from_value(button.clone()).unwrap();
+        assert!(action_to_device(&action).is_ok(), "{name}");
+    }
+}

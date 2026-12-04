@@ -63,6 +63,24 @@ listed in the changelog with migration notes.
   `"version"` key at the top level, which pre-1.0 readers mistake for
   a profile entry; other files are tolerated unchanged by old readers.
 
+## Profile files and JSON output
+
+- `nythctl export` writes, and `nythctl import` reads, the
+  `newnyth-profile` file described in
+  [PROFILE-FILES.md](PROFILE-FILES.md). Every file carries
+  `"format": "newnyth-profile"` and a `"version"`.
+- Version `1` files are accepted by every later `1.x` release, and
+  every field, button, action, key and value name in version 1 keeps
+  its meaning.
+- Readers reject fields they do not know, so a typo can never be
+  ignored silently. A release that adds fields therefore writes a
+  higher version number; older releases refuse such a file with a
+  message naming the version, instead of dropping settings.
+- The `--json` output of `nythctl status`, `profile get`, `settings`,
+  `buttons`, `firmware` and `detect`: existing fields keep their names
+  and meaning; new fields may be added, so scripts should ignore
+  fields they do not know.
+
 ## Not covered
 
 These are internal and may change at any time, even within `1.x`:
@@ -70,6 +88,7 @@ These are internal and may change at any time, even within `1.x`:
 - The Rust crate APIs (they are workspace-internal, not published).
 - Temporary handoff files between the daemon and the KWin script.
 - The KWin script installer's working details.
-- Human-readable output wording, log messages and notifications.
+- Human-readable output wording, log messages and notifications
+  (including the change lists `nythctl` prints when it writes).
 - The packaging layout beyond the documented install paths
   (systemd user unit, udev rule, desktop entries).
