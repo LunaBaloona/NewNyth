@@ -236,10 +236,12 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     // just ignore non-SpecialReport packets.
     let (merged_tx, event_rx) = std::sync::mpsc::channel();
     let mut reader_count = 0;
-    for dev_info in &all_devices {
+    // One press must never act twice if both nodes deliver it.
+    let filter = std::sync::Arc::new(events::CrossNodeFilter::default());
+    for (node, dev_info) in all_devices.iter().enumerate() {
         let path = dev_info.hidraw_path.to_string_lossy().to_string();
         let tx = merged_tx.clone();
-        match events::start_event_reader_with_sender(&path, tx) {
+        match events::start_event_reader_with_sender(&path, node, filter.clone(), tx) {
             Ok(()) => {
                 reader_count += 1;
                 log::info!(

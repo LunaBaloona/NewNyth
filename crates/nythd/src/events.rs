@@ -6,7 +6,8 @@
 
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
 use roccat_nyth_hid::protocol::{ReportId, SpecialReport};
 
@@ -138,22 +139,46 @@ fn parse_event(report: &SpecialReport) -> Option<NythEvent> {
     }
 }
 
-/// Spawn a thread that reads raw HID events and sends parsed events
-/// through the returned receiver.
-///
-/// The thread runs until the device is disconnected (EOF/HUP) or the
-/// receiver is dropped.
-#[allow(dead_code)] // Convenience wrapper; daemon uses start_event_reader_with_sender directly.
-pub fn start_event_reader(hidraw_path: &str) -> std::io::Result<mpsc::Receiver<NythEvent>> {
-    let (tx, rx) = mpsc::channel();
-    start_event_reader_with_sender(hidraw_path, tx)?;
-    Ok(rx)
+/// How close together the same special report may arrive on two hidraw
+/// nodes and still count as one press. The mouse has two USB interfaces
+/// and the daemon reads both; a report duplicated across them would land
+/// within a USB frame or two, while no person presses a button twice in
+/// this time.
+pub const CROSS_NODE_WINDOW: Duration = Duration::from_millis(10);
+
+/// Shared by every reader: drops a special report that repeats, within
+/// [`CROSS_NODE_WINDOW`], one just seen on a *different* node, so one
+/// press can never act twice. The same report again on the same node
+/// always passes.
+#[derive(Default)]
+pub struct CrossNodeFilter {
+    last: Mutex<Option<(usize, [u8; SpecialReport::SIZE], Instant)>>,
+}
+
+impl CrossNodeFilter {
+    /// Whether the report `bytes` read on `node` at `now` should be
+    /// handled (`false` = a duplicate of another node's report).
+    pub fn accept(&self, node: usize, bytes: &[u8; SpecialReport::SIZE], now: Instant) -> bool {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((seen_node, seen, at)) = *last
+            && seen_node != node
+            && seen == *bytes
+            && now.saturating_duration_since(at) <= CROSS_NODE_WINDOW
+        {
+            return false;
+        }
+        *last = Some((node, *bytes, now));
+        true
+    }
 }
 
 /// Spawn a thread that reads raw HID events and sends them through
-/// the provided sender. Multiple readers can share one channel.
+/// the provided sender. Multiple readers can share one channel; give
+/// each its own `node` number and all of them the same `filter`.
 pub fn start_event_reader_with_sender(
     hidraw_path: &str,
+    node: usize,
+    filter: Arc<CrossNodeFilter>,
     tx: mpsc::Sender<NythEvent>,
 ) -> std::io::Result<()> {
     let mut file = std::fs::OpenOptions::new()
@@ -185,6 +210,16 @@ pub fn start_event_reader_with_sender(
                     }
                     Ok(_) => {
                         if buf[0] != ReportId::Special as u8 {
+                            continue;
+                        }
+                        let mut bytes = [0u8; SpecialReport::SIZE];
+                        bytes.copy_from_slice(&buf[..SpecialReport::SIZE]);
+                        if !filter.accept(node, &bytes, Instant::now()) {
+                            log::debug!(
+                                "{}: dropped {:02x?}, already read on another node",
+                                path_owned,
+                                bytes
+                            );
                             continue;
                         }
                         let report: SpecialReport =
@@ -448,6 +483,58 @@ fn run_media_cmd(program: &str, args: &[&str]) {
         Err(e) => {
             log::warn!("Failed to run '{}': {} - is it installed?", program, e);
         }
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::{CROSS_NODE_WINDOW, CrossNodeFilter};
+    use std::time::{Duration, Instant};
+
+    const PRESS: [u8; 5] = [0x03, 0x00, 0x01, 0x02, 0x00];
+    const OTHER: [u8; 5] = [0x03, 0x00, 0x01, 0x03, 0x00];
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn same_report_on_the_other_node_right_after_is_dropped() {
+        let f = CrossNodeFilter::default();
+        let t = Instant::now();
+        assert!(f.accept(0, &PRESS, t));
+        assert!(!f.accept(1, &PRESS, t + MS));
+    }
+
+    #[test]
+    fn same_report_on_the_same_node_always_passes() {
+        let f = CrossNodeFilter::default();
+        let t = Instant::now();
+        assert!(f.accept(0, &PRESS, t));
+        assert!(f.accept(0, &PRESS, t + MS));
+    }
+
+    #[test]
+    fn different_report_on_the_other_node_passes() {
+        let f = CrossNodeFilter::default();
+        let t = Instant::now();
+        assert!(f.accept(0, &PRESS, t));
+        assert!(f.accept(1, &OTHER, t + MS));
+    }
+
+    #[test]
+    fn same_report_after_the_window_is_a_new_press() {
+        let f = CrossNodeFilter::default();
+        let t = Instant::now();
+        assert!(f.accept(0, &PRESS, t));
+        assert!(f.accept(1, &PRESS, t + CROSS_NODE_WINDOW + MS));
+    }
+
+    #[test]
+    fn a_dropped_duplicate_does_not_extend_the_window() {
+        let f = CrossNodeFilter::default();
+        let t = Instant::now();
+        assert!(f.accept(0, &PRESS, t));
+        assert!(!f.accept(1, &PRESS, t + MS));
+        // A real second press on node 0, past the window of the first.
+        assert!(f.accept(0, &PRESS, t + CROSS_NODE_WINDOW + MS));
     }
 }
 
