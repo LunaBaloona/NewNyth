@@ -284,7 +284,7 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     let mut config_stamp = config_stamp_now();
 
     // Install KWin watcher script (retries in background if KWin isn't ready yet).
-    window_watcher::start_kwin_installer();
+    let kwin_installer = window_watcher::start_kwin_installer();
 
     let window_rx = window_watcher::start_window_poller();
 
@@ -343,7 +343,9 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
         }
     }
 
-    // Cleanup.
+    // Cleanup. Stop the installer first so no late retry can load the
+    // script again after the unload.
+    drop(kwin_installer);
     window_watcher::unload_kwin_script();
 
     // Disable driver mode on shutdown if we still have the device.
