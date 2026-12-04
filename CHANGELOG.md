@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-04
+
 ### Added
 
 - A simulated Nyth for hardware-free testing: the device layer now talks
@@ -22,7 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now separate from the notifications, launched programs and D-Bus
   signals they cause, and run in CI against the simulated mouse. The
   daemon behaves as before.
-
 - `nythctl` can now change the mouse, not just read it:
   `settings set` changes CPI levels, sensitivity, polling rate and
   lighting; `buttons set` changes what a button does (shortcuts by
@@ -343,6 +344,8 @@ config file formats - is frozen for all of 1.x
   Wayland app auto-switch and Arch packaging. Earlier history was not
   tracked in a changelog.
 
+[Unreleased]: https://github.com/LunaBaloona/NewNyth/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/LunaBaloona/NewNyth/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/LunaBaloona/NewNyth/compare/v0.9.4...v1.0.0
 [0.9.4]: https://github.com/LunaBaloona/NewNyth/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/LunaBaloona/NewNyth/compare/v0.9.2...v0.9.3
