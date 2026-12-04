@@ -32,6 +32,7 @@ use roccat_nyth_hid::transport::Transport;
 pub use roccat_nyth_hid::protocol;
 
 pub mod config;
+pub mod config_backup;
 pub mod daemon_client;
 pub mod profile_file;
 

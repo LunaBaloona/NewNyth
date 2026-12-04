@@ -63,12 +63,14 @@ listed in the changelog with migration notes.
   `"version"` key at the top level, which pre-1.0 readers mistake for
   a profile entry; other files are tolerated unchanged by old readers.
 
-## Profile files and JSON output
+## Config backups, profile files and JSON output
 
-- `nythctl export` writes, and `nythctl import` reads, the
-  `newnyth-profile` file described in
-  [PROFILE-FILES.md](PROFILE-FILES.md). Every file carries
-  `"format": "newnyth-profile"` and a `"version"`.
+- The GUI's Config Backup card and `nythctl backup` / `restore` use the
+  `newnyth-config-backup` file described in
+  [CONFIG-BACKUP.md](CONFIG-BACKUP.md); `nythctl export` / `import` use
+  the `newnyth-profile` file described in
+  [PROFILE-FILES.md](PROFILE-FILES.md). Every file carries its
+  `"format"` and a `"version"`; the rules below apply to both.
 - Version `1` files are accepted by every later `1.x` release, and
   every field, button, action, key and value name in version 1 keeps
   its meaning.

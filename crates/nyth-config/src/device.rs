@@ -82,6 +82,9 @@ pub enum Job {
     },
     /// One TCU handshake step; the control unit is read back afterwards.
     Tcu(TcuOp),
+    /// Write all five profiles from a config backup (1 to 5, in order),
+    /// then read everything back.
+    RestoreAll(Vec<(ProfileSettings, ProfileButtons)>),
 }
 
 /// What a [`Job`] produced. Errors are display strings, ready for the
@@ -120,6 +123,12 @@ pub enum Outcome {
         op: TcuOp,
         result: Result<(), String>,
         control_unit: Option<ControlUnitReport>,
+    },
+    /// The writes' result, and the mouse as read back afterwards (also
+    /// after a failed write, so the window shows what it really holds).
+    Restored {
+        result: Result<(), String>,
+        snapshot: Result<Snapshot, String>,
     },
 }
 
@@ -244,6 +253,14 @@ pub fn run_job<T: Transport>(
                 op,
                 result,
                 control_unit: control_unit(),
+            }
+        }
+
+        Job::RestoreAll(profiles) => {
+            let result = with(&|d| d.write_all_profiles(&profiles));
+            Outcome::Restored {
+                result,
+                snapshot: device.as_ref().map(load).map_err(Clone::clone),
             }
         }
     }

@@ -328,8 +328,8 @@ fn preview_tabs() {
     }
 }
 
-/// Render the import confirmation dialogue: a file for profile 2 with a
-/// few changes, and one with mistakes.
+/// Render the import confirmation dialogue: a backup with a few
+/// changes, and one with mistakes.
 #[test]
 #[ignore = "writes PNGs; run with NEWNYTH_PREVIEW_DIR set"]
 fn preview_import_dialogue() {
@@ -338,15 +338,16 @@ fn preview_import_dialogue() {
         return;
     };
     std::fs::create_dir_all(&dir).unwrap();
-    let base = sample_app(Section::Advanced)
-        .profile_as_file(1)
-        .unwrap()
-        .to_json();
-    let changed = base
-        .replacen("\"value\": 800", "\"value\": 1200", 1)
-        .replace("\"500hz\"", "\"1000hz\"")
+    let mut backup = sample_app(Section::Advanced).current_backup().unwrap();
+    let base = backup.to_json();
+    backup.profiles[1].settings.cpi.levels[0].value = 1200;
+    backup.profiles[3].auto_switch_apps.clear();
+    backup.auto_switch.enabled = !backup.auto_switch.enabled;
+    let changed = backup
+        .to_json()
+        .replacen("\"500hz\"", "\"1000hz\"", 1)
         .replacen("\"action\": \"disabled\"", "\"action\": \"volume_up\"", 1);
-    let broken = base.replace("\"500hz\"", "\"2000hz\"").replacen(
+    let broken = base.replacen("\"500hz\"", "\"2000hz\"", 1).replacen(
         "\"action\": \"disabled\"",
         "\"action\": \"teleport\"",
         1,
@@ -356,8 +357,8 @@ fn preview_import_dialogue() {
         crate::theme::apply(&ctx);
         let mut app = sample_app(Section::Advanced);
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(profile_files::FilePick::Opened(Ok((
-            PathBuf::from("gaming.json"),
+        tx.send(config_backup::FilePick::Opened(Ok((
+            PathBuf::from("NewNyth_Config_Backup_2026-12-04_1.0.0-a25cd80.json"),
             text,
         ))))
         .unwrap();

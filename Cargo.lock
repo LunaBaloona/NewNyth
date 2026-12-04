@@ -1738,6 +1738,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link",
 ]
 
 [[package]]
@@ -2138,6 +2139,7 @@ dependencies = [
  "egui",
  "env_logger",
  "image",
+ "jiff",
  "log",
  "rfd",
  "roccat-nyth-hid",

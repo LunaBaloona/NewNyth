@@ -1,21 +1,24 @@
-//! Saving a profile to a file and loading one back (Advanced tab).
+//! The Config Backup card (Advanced tab): the whole NewNyth setup saved
+//! to one file and restored from it.
 //!
-//! The same `newnyth-profile` files as `nythctl export` / `import`. The
+//! A backup holds all five mouse profiles with their names, launch
+//! commands and auto-switch applications, plus the auto-switch and
+//! notification settings (`roccat_nyth_profile::config_backup`). The
 //! desktop's own file dialogue (through the XDG portal) runs on a helper
-//! thread, so the window keeps drawing while it is open. An import is
+//! thread, so the window keeps drawing while it is open. A restore is
 //! never written straight away: a dialogue lists every change (or every
-//! problem in the file) and writes only when the user confirms, through
-//! the same path as Apply.
+//! problem in the file) and writes only when the user confirms.
 
 use std::path::PathBuf;
 use std::sync::mpsc;
 
-use roccat_nyth_profile::profile_file::{self, Buttons, DeviceProfile, ProfileFile, Settings};
+use roccat_nyth_profile::config_backup::{self, ConfigBackup, Restore};
+use roccat_nyth_profile::profile_file::{self, Buttons, ProfileFile, Settings};
 
 use super::*;
 
-/// Larger than any profile file could be; anything bigger is refused
-/// before it is parsed.
+/// Larger than any backup could be; anything bigger is refused before
+/// it is parsed.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 /// What the file dialogue thread hands back.
@@ -25,86 +28,93 @@ pub(super) enum FilePick {
     Opened(Result<(PathBuf, String), String>),
 }
 
-/// An import waiting for the user's answer.
+/// A restore waiting for the user's answer.
 pub(super) struct ImportPrompt {
-    /// Profile slot (0-4) the file would be written to.
-    index: u8,
     /// File name, for the dialogue and the status line.
     file: String,
     plan: ImportPlan,
 }
 
-/// What importing a file would do.
+/// What importing a backup would do.
 #[derive(Debug)]
 pub(super) enum ImportPlan {
     /// The file cannot be used; nothing would be written.
     Problems(Vec<String>),
-    /// The slot already holds exactly this.
+    /// The setup already matches the backup.
     NoChanges,
-    /// Write `profile`; `changes` lists the differences in plain words.
+    /// Put `restore` back; `changes` lists the differences in plain words.
     Write {
-        profile: Box<DeviceProfile>,
+        restore: Box<Restore>,
         changes: Vec<String>,
     },
 }
 
 impl NythConfigApp {
-    /// What slot `index` holds, as a file: the values last read from or
-    /// written to the mouse (not unsaved edits), its commands, name and
-    /// auto-switch applications.
-    pub(super) fn profile_as_file(&self, index: u8) -> Option<ProfileFile> {
-        let p = self.state.profiles.get(index as usize)?.as_ref()?;
-        Some(
-            ProfileFile::new(
-                self.state.profile_names.get(index).map(str::to_string),
-                Settings::from_device(&p.settings),
-                Buttons::from_device(&p.buttons, |button| {
-                    self.state
-                        .openers
-                        .get(index, button as u8)
-                        .map(str::to_string)
-                }),
-            )
-            .with_auto_switch(self.state.autoswitch.apps_for_profile(index)),
-        )
+    /// The current setup as a backup: each profile as last read from or
+    /// written to the mouse (not unsaved edits), and the PC-side config.
+    /// `None` until all five profiles have been read.
+    pub(super) fn current_backup(&self) -> Option<ConfigBackup> {
+        if !self.state.connected {
+            return None;
+        }
+        let profiles = (0..NYTH_PROFILE_NUM)
+            .map(|index| {
+                let p = self.state.profiles.get(index as usize)?.as_ref()?;
+                Some(
+                    ProfileFile::new(
+                        self.state.profile_names.get(index).map(str::to_string),
+                        Settings::from_device(&p.settings),
+                        Buttons::from_device(&p.buttons, |button| {
+                            self.state
+                                .openers
+                                .get(index, button as u8)
+                                .map(str::to_string)
+                        }),
+                    )
+                    .with_auto_switch(self.state.autoswitch.apps_for_profile(index)),
+                )
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(ConfigBackup::new(
+            Some(format!(
+                "NewNyth {}",
+                roccat_nyth_profile::version_with_commit()
+            )),
+            profiles,
+            &self.state.autoswitch,
+            &self.state.app_settings,
+        ))
     }
 
-    /// Check `text` as a profile file for slot `index` and list what
-    /// writing it would change.
-    pub(super) fn plan_import(&self, index: u8, text: &str) -> ImportPlan {
-        let doc = match ProfileFile::from_json(text) {
-            Ok(doc) => doc,
+    /// Check `text` as a backup and list what restoring it would change.
+    pub(super) fn plan_import(&self, text: &str) -> ImportPlan {
+        let backup = match ConfigBackup::from_json(text) {
+            Ok(b) => b,
             Err(e) => return ImportPlan::Problems(vec![e]),
         };
-        let profile = match doc.to_device() {
-            Ok(p) => p,
-            Err(problems) => return ImportPlan::Problems(problems),
+        let restore = match backup.to_restore() {
+            Ok(r) => r,
+            Err(problems) => {
+                return ImportPlan::Problems(
+                    problems.iter().map(|p| describe_problem(p)).collect(),
+                );
+            }
         };
-        let Some(current) = self.profile_as_file(index) else {
-            return ImportPlan::Problems(vec![format!(
-                "Profile {} could not be read from the mouse; press Refresh and try again.",
-                index + 1
-            )]);
+        let Some(mut current) = self.current_backup() else {
+            return ImportPlan::Problems(vec![
+                "The mouse's profiles could not all be read; press Refresh and try again.".into(),
+            ]);
         };
-        let mut changes: Vec<String> =
-            profile_file::change_list(&current, &profile.to_file(&current))
-                .iter()
-                .map(describe_change)
-                .collect();
-        if let Some(apps) = &profile.auto_switch_apps {
-            changes.extend(
-                profile_file::auto_switch_moves(&self.state.autoswitch, index, apps)
-                    .into_iter()
-                    .map(|(app, from)| {
-                        format!("Auto-switch: {app} moves here from profile {}", from + 1)
-                    }),
-            );
-        }
+        current.created_with = None;
+        let changes: Vec<String> = profile_file::change_list(&current, &restore.to_backup())
+            .iter()
+            .map(describe_change)
+            .collect();
         if changes.is_empty() {
             ImportPlan::NoChanges
         } else {
             ImportPlan::Write {
-                profile: Box::new(profile),
+                restore: Box::new(restore),
                 changes,
             }
         }
@@ -132,17 +142,19 @@ impl NythConfigApp {
     }
 
     fn start_export(&mut self, ctx: &egui::Context) {
-        let index = self.selected_profile;
-        let Some(doc) = self.profile_as_file(index) else {
+        let Some(backup) = self.current_backup() else {
             return;
         };
-        let text = doc.to_json();
-        let suggested = suggested_file_name(index, doc.name.as_deref());
+        let text = backup.to_json();
+        let suggested = config_backup::file_name(
+            &jiff::ZonedDateTime::now().date().to_string(),
+            &roccat_nyth_profile::version_with_commit(),
+        );
         self.spawn_file_dialog(ctx, move || {
             let Some(path) = rfd::FileDialog::new()
-                .set_title("Export profile")
+                .set_title("Export config")
                 .set_file_name(suggested)
-                .add_filter("NewNyth profile", &["json"])
+                .add_filter("NewNyth config backup", &["json"])
                 .save_file()
             else {
                 return FilePick::Cancelled;
@@ -158,14 +170,14 @@ impl NythConfigApp {
     fn start_import(&mut self, ctx: &egui::Context) {
         self.spawn_file_dialog(ctx, || {
             let Some(path) = rfd::FileDialog::new()
-                .set_title("Import profile")
-                .add_filter("NewNyth profile", &["json"])
+                .set_title("Import config")
+                .add_filter("NewNyth config backup", &["json"])
                 .add_filter("All files", &["*"])
                 .pick_file()
             else {
                 return FilePick::Cancelled;
             };
-            FilePick::Opened(read_profile_text(&path).map(|text| (path, text)))
+            FilePick::Opened(read_backup_text(&path).map(|text| (path, text)))
         });
     }
 
@@ -182,105 +194,78 @@ impl NythConfigApp {
         self.file_dialog = None;
         match pick {
             FilePick::Cancelled => {}
-            FilePick::Exported(Ok(path)) => self.set_status(
-                format!(
-                    "Profile {} saved to {}",
-                    self.selected_profile + 1,
-                    path.display()
-                ),
-                ctx,
-            ),
+            FilePick::Exported(Ok(path)) => {
+                self.set_status(format!("Config saved to {}", path.display()), ctx)
+            }
             FilePick::Exported(Err(e)) => self.set_status(format!("Could not save: {e}"), ctx),
             FilePick::Opened(Err(e)) => self.set_status(format!("Could not open: {e}"), ctx),
             FilePick::Opened(Ok((path, text))) => {
-                let index = self.selected_profile;
                 self.import_prompt = Some(ImportPrompt {
-                    index,
                     file: path.file_name().map_or_else(
                         || path.display().to_string(),
                         |n| n.to_string_lossy().into_owned(),
                     ),
-                    plan: self.plan_import(index, &text),
+                    plan: self.plan_import(&text),
                 });
             }
         }
     }
 
-    /// Write a confirmed import through the Apply path: the file's values
-    /// become the profile's edits and are sent like an Apply, so the
-    /// cache, the open-application commands and the active-profile
-    /// re-select all behave as for any other edit.
-    pub(super) fn apply_import(&mut self, index: u8, file: &str, profile: &DeviceProfile) {
-        self.pending_settings = Some(profile.settings);
-        self.pending_buttons = Some(profile.buttons);
-        self.settings_dirty = true;
-        self.buttons_dirty = true;
-        let names_before = self.state.profile_names.get(index).map(str::to_string);
-        let mut pc_changed = false;
-        roccat_nyth_profile::profile_file::apply_pc_side(
-            &mut self.state.openers,
-            &mut self.state.profile_names,
-            index,
-            &profile.commands,
-            profile.name.as_deref(),
-        );
-        if self.state.profile_names.get(index).map(str::to_string) != names_before {
-            self.profile_name_buf[index as usize] = self
-                .state
-                .profile_names
-                .get(index)
-                .unwrap_or_default()
-                .to_string();
-            if let Err(e) = self.state.save_profile_names() {
-                log::warn!("Could not save profile names: {e}");
-            }
-            pc_changed = true;
-        }
-        if let Some(apps) = &profile.auto_switch_apps
-            && profile_file::apply_auto_switch(&mut self.state.autoswitch, index, apps)
-        {
-            // Unsaved Auto-switch tab edits stay unsaved (and on screen,
-            // with the file's list applied): only the saved copy gets the
-            // file's list now.
-            let saved = if self.autoswitch_dirty {
-                let mut on_disk = roccat_nyth_profile::config::AutoSwitchConfig::load();
-                profile_file::apply_auto_switch(&mut on_disk, index, apps);
-                on_disk.save()
-            } else {
-                self.state.save_autoswitch()
-            };
+    /// Put a confirmed backup back. The PC-side files are saved first
+    /// (the daemon is told to reload them), then one device job writes
+    /// all five profiles and reads everything back; its outcome rebuilds
+    /// the window from the mouse and the saved files, so unsaved edits
+    /// are dropped.
+    pub(super) fn apply_import(&mut self, file: &str, restore: &Restore) {
+        let mut openers = self.state.openers.clone();
+        let mut names = self.state.profile_names.clone();
+        // Saved copies only: unsaved Auto-switch tab edits are dropped
+        // with the rest when the outcome rebuilds the window.
+        let mut autoswitch = roccat_nyth_profile::config::AutoSwitchConfig::load();
+        let mut app_settings = self.state.app_settings.clone();
+        restore.apply_pc_side(&mut openers, &mut names, &mut autoswitch, &mut app_settings);
+        for (what, saved) in [
+            ("launch commands", openers.save()),
+            ("profile names", names.save()),
+            ("auto-switch settings", autoswitch.save()),
+            ("settings", app_settings.save()),
+        ] {
             if let Err(e) = saved {
-                log::warn!("Could not save the auto-switch list: {e}");
+                log::warn!("Could not save the {what}: {e}");
             }
-            pc_changed = true;
         }
-        if pc_changed {
-            self.nudge_daemon(DaemonThen::Quiet);
-        }
-        self.import_note = Some((index, format!("Profile {} imported from {file}", index + 1)));
-        self.submit_settings(None);
-        self.submit_buttons(None);
+        self.nudge_daemon(DaemonThen::Quiet);
+        self.settings_dirty = false;
+        self.buttons_dirty = false;
+        self.autoswitch_dirty = false;
+        self.submit(
+            Job::RestoreAll(restore.device_profiles()),
+            Then::Restored {
+                file: file.to_string(),
+            },
+        );
     }
 
-    /// The "Profile file" card at the foot of the Advanced tab.
-    pub(super) fn card_profile_file(&mut self, ui: &mut egui::Ui) {
+    /// The Config Backup card at the foot of the Advanced tab.
+    pub(super) fn card_config_backup(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let number = self.selected_profile + 1;
-        let readable = self.profile_as_file(self.selected_profile).is_some();
+        let readable = self.current_backup().is_some();
         let idle = !self.busy() && self.file_dialog.is_none() && readable;
-        crate::theme::card(ui, "Profile file", |ui| {
+        crate::theme::card(ui, "Config Backup", |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(format!(
-                    "Save profile {number} (settings, buttons, name and auto-switch \
-                     applications) to a file, or load a saved profile into it."
-                ));
+                ui.label(
+                    "Save your whole setup to one file, or restore it from a backup: \
+                     all five mouse profiles with their names, launch commands and \
+                     auto-switch applications, plus the auto-switch and notification \
+                     settings.",
+                );
                 ui.add_space(6.0);
                 let (export, import) = crate::theme::centered_pair_enabled(
                     ui,
                     idle,
-                    &format!("Export profile {number}…"),
+                    "Export config",
                     idle,
-                    &format!("Import into profile {number}…"),
+                    "Import config",
                 );
                 if export {
                     self.start_export(&ctx);
@@ -288,11 +273,11 @@ impl NythConfigApp {
                 if import {
                     self.start_import(&ctx);
                 }
-                if self.settings_dirty || self.buttons_dirty || self.autoswitch_dirty {
+                if self.has_unsaved() {
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new(
-                            "Export saves the profile as last applied: \
+                            "Export saves the setup as last applied: \
                              apply or save unsaved changes first to include them.",
                         )
                         .weak(),
@@ -307,24 +292,15 @@ impl NythConfigApp {
         let Some(prompt) = &self.import_prompt else {
             return;
         };
-        // The edits it would replace belong to the profile on screen; if
-        // that changed underneath the dialogue, drop it rather than write
-        // to the wrong slot.
-        if prompt.index != self.selected_profile {
-            self.import_prompt = None;
-            self.set_status("Import cancelled: another profile was selected", ctx);
-            return;
-        }
-        let number = prompt.index + 1;
-        let dirty = self.settings_dirty || self.buttons_dirty;
+        let dirty = self.has_unsaved();
         let mut confirmed = false;
         let mut close = false;
         let mut open = true;
-        egui::Window::new("Import profile")
+        egui::Window::new("Import config")
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .collapsible(false)
             .resizable(false)
-            .default_width(520.0)
+            .default_width(560.0)
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
@@ -332,7 +308,7 @@ impl NythConfigApp {
                     ui.add_space(6.0);
                     let list = |ui: &mut egui::Ui, lines: &[String]| {
                         egui::ScrollArea::vertical()
-                            .max_height(260.0)
+                            .max_height(300.0)
                             .show(ui, |ui| {
                                 for l in lines {
                                     ui.label(l.as_str());
@@ -341,32 +317,26 @@ impl NythConfigApp {
                     };
                     match &prompt.plan {
                         ImportPlan::Problems(problems) => {
-                            ui.label(format!(
-                                "This file cannot be imported. Profile {number} was not changed."
-                            ));
+                            ui.label("This file cannot be imported. Nothing was changed.");
                             ui.add_space(4.0);
                             list(ui, problems);
                             ui.add_space(10.0);
                             close = ui.button("Close").clicked();
                         }
                         ImportPlan::NoChanges => {
-                            ui.label(format!("Profile {number} already matches this file."));
+                            ui.label("Your setup already matches this backup.");
                             ui.add_space(10.0);
                             close = ui.button("Close").clicked();
                         }
                         ImportPlan::Write { changes, .. } => {
-                            ui.label(format!(
-                                "Importing this file makes these changes to profile {number}:"
-                            ));
+                            ui.label("Importing this backup makes these changes:");
                             ui.add_space(4.0);
                             list(ui, changes);
                             if dirty {
                                 ui.add_space(6.0);
                                 ui.label(
-                                    egui::RichText::new(
-                                        "Unsaved changes to this profile will be replaced.",
-                                    )
-                                    .strong(),
+                                    egui::RichText::new("Unsaved changes will be discarded.")
+                                        .strong(),
                                 );
                             }
                             ui.add_space(10.0);
@@ -388,25 +358,50 @@ impl NythConfigApp {
         }
         if confirmed
             && let Some(ImportPrompt {
-                index,
                 file,
-                plan: ImportPlan::Write { profile, .. },
+                plan: ImportPlan::Write { restore, .. },
             }) = self.import_prompt.take()
         {
-            self.apply_import(index, &file, &profile);
+            self.apply_import(&file, &restore);
         } else if close {
             self.import_prompt = None;
         }
     }
 }
 
-/// One change in the words the GUI uses: `CPI level 1: 800 → 1200`,
-/// `Side 1: Disabled → Shortcut`, `Polling rate: 500 Hz → 1000 Hz`.
+/// One change in the words the GUI uses: `Mouse Profile 2: CPI level 1:
+/// from 800 to 1200`, `Auto-switching: from Yes to No`. Words rather
+/// than an arrow: the GUI font has no arrow, and they read aloud well.
 pub(super) fn describe_change(change: &profile_file::Change) -> String {
-    let parts: Vec<&str> = change.path.split('.').collect();
-    let field = field_label(&parts).unwrap_or_else(|| change.path.clone());
+    let all: Vec<&str> = change.path.split('.').collect();
+    // `profiles[n].…` is about one mouse profile; the rest of the path
+    // reads as in a profile file.
+    let (profile, parts) = match all.split_first() {
+        Some((first, rest)) if indexed(first).0 == "profiles" => (
+            indexed(first).1.map(|n| format!("Mouse Profile {n}: ")),
+            rest,
+        ),
+        _ => (None, &all[..]),
+    };
+    let field = field_label(parts).unwrap_or_else(|| parts.join("."));
     let value = |v: &Option<String>| value_label(parts.last().copied().unwrap_or(""), v);
-    format!("{field}: {} → {}", value(&change.old), value(&change.new))
+    format!(
+        "{}{field}: from {} to {}",
+        profile.unwrap_or_default(),
+        value(&change.old),
+        value(&change.new)
+    )
+}
+
+/// A problem with its mouse profile named the way the window names it:
+/// `profiles[2].settings.polling_rate: …` becomes
+/// `Mouse Profile 2: settings.polling_rate: …`.
+fn describe_problem(problem: &str) -> String {
+    problem
+        .strip_prefix("profiles[")
+        .and_then(|rest| rest.split_once("]."))
+        .and_then(|(n, rest)| Some(format!("Mouse Profile {}: {rest}", n.parse::<u8>().ok()?)))
+        .unwrap_or_else(|| problem.to_string())
 }
 
 /// `levels[3]` → (`levels`, Some(3)).
@@ -419,8 +414,11 @@ fn indexed(part: &str) -> (&str, Option<usize>) {
 
 fn field_label(parts: &[&str]) -> Option<String> {
     let label = match parts {
-        ["name"] => "Profile name".to_string(),
+        ["name"] => "Name".to_string(),
         ["auto_switch_apps"] => "Auto-switch applications".to_string(),
+        ["auto_switch", "enabled"] => "Auto-switching".to_string(),
+        ["auto_switch", "default_profile"] => "Auto-switch default profile".to_string(),
+        ["desktop_notifications"] => "Desktop notifications".to_string(),
         ["settings", "cpi", level, field] => {
             let (_, n) = indexed(level);
             let n = n?;
@@ -483,6 +481,8 @@ fn value_label(field: &str, value: &Option<String>) -> String {
     };
     let json: serde_json::Value = serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
     match json {
+        serde_json::Value::Null if field == "default_profile" => "Stay on current".into(),
+        serde_json::Value::Number(n) if field == "default_profile" => format!("Mouse Profile {n}"),
         serde_json::Value::Bool(b) => if b { "Yes" } else { "No" }.into(),
         serde_json::Value::Array(items) if items.is_empty() => "(none)".into(),
         serde_json::Value::Array(items) => items
@@ -522,34 +522,14 @@ fn value_label(field: &str, value: &Option<String>) -> String {
     }
 }
 
-/// `nyth-profile-2-gaming.json`: the slot number, plus the name when the
-/// profile has one, in characters safe for any file system.
-fn suggested_file_name(index: u8, name: Option<&str>) -> String {
-    let slug: String = name
-        .unwrap_or_default()
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '-' })
-        .collect::<String>()
-        .split('-')
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join("-");
-    if slug.is_empty() {
-        format!("nyth-profile-{}.json", index + 1)
-    } else {
-        format!("nyth-profile-{}-{slug}.json", index + 1)
-    }
-}
-
 /// Read a chosen file, refusing anything too large to be a profile.
-fn read_profile_text(path: &std::path::Path) -> Result<String, String> {
+fn read_backup_text(path: &std::path::Path) -> Result<String, String> {
     let shown = path.display();
     let size = std::fs::metadata(path)
         .map_err(|e| format!("{shown}: {e}"))?
         .len();
     if size > MAX_FILE_BYTES {
-        return Err(format!("{shown} is too large to be a profile file"));
+        return Err(format!("{shown} is too large to be a config backup"));
     }
     std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))
 }

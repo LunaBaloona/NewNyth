@@ -33,6 +33,8 @@ zbus = "5"
 serde = { version = "1", features = ["derive"] }
 # Native file dialogues through the XDG desktop portal (no GTK needed).
 rfd = "0.18"
+# Local date for backup file names; already in the tree through env_logger.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # preserve_order: JSON output (nythctl --json, change lists) keeps the
 # documented field order instead of sorting keys.
 serde_json = { version = "1", features = ["preserve_order"] }

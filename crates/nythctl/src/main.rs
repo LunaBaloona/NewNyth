@@ -6,7 +6,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use roccat_nyth_hid::display;
 use roccat_nyth_hid::protocol::*;
 use roccat_nyth_profile::NythDevice;
-use roccat_nyth_profile::config::{AutoSwitchConfig, OpenersConfig, ProfileNames};
+use roccat_nyth_profile::config::{AppSettings, AutoSwitchConfig, OpenersConfig, ProfileNames};
+use roccat_nyth_profile::config_backup::ConfigBackup;
 use roccat_nyth_profile::profile_file::{
     self, ACTIONS, BUTTON_NAMES, ButtonAction, Buttons, ProfileFile, Settings,
 };
@@ -98,6 +99,28 @@ enum Command {
         profile: u8,
 
         /// Profile file to read; `-` reads standard input.
+        file: String,
+
+        /// Show what would change without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Save the whole setup (all five profiles with their names, commands
+    /// and auto-switch applications, and the auto-switch and notification
+    /// settings) to one file, as the GUI's Export config does.
+    Backup {
+        /// File to write; standard output when left out or `-`.
+        file: Option<String>,
+
+        /// Replace the file if it already exists.
+        #[arg(short, long)]
+        force: bool,
+    },
+
+    /// Put a config backup back exactly, as the GUI's Import config does.
+    Restore {
+        /// Backup file to read; `-` reads standard input.
         file: String,
 
         /// Show what would change without writing anything.
@@ -338,6 +361,8 @@ fn main() {
             file,
             dry_run,
         }) => cmd_import(profile, &file, dry_run),
+        Some(Command::Backup { file, force }) => cmd_backup(file, force),
+        Some(Command::Restore { file, dry_run }) => cmd_restore(&file, dry_run),
         Some(Command::Firmware) => cmd_firmware(json),
         Some(Command::Driver { action }) => cmd_driver(action),
         Some(Command::Reset { yes }) => cmd_reset(yes),
@@ -929,6 +954,118 @@ fn cmd_import(number: u8, file: &str, dry_run: bool) -> CmdResult {
     if pc_changed {
         nudge_daemon();
     }
+    println!("Done.");
+    Ok(())
+}
+
+/// Read a whole input file, or standard input for `-`.
+fn read_input(file: &str) -> Result<String, Box<dyn std::error::Error>> {
+    if file == "-" {
+        let mut t = String::new();
+        std::io::stdin().read_to_string(&mut t)?;
+        Ok(t)
+    } else {
+        Ok(std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?)
+    }
+}
+
+/// Write `text` to `file` (standard output for none or `-`), refusing to
+/// replace an existing file without `force`.
+fn write_output(
+    file: Option<&str>,
+    text: &str,
+    force: bool,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    match file {
+        None | Some("-") => {
+            std::io::stdout().write_all(text.as_bytes())?;
+            Ok(false)
+        }
+        Some(path) => {
+            if !force && std::path::Path::new(path).exists() {
+                return Err(format!("{path} already exists (use --force to replace it)").into());
+            }
+            std::fs::write(path, text)?;
+            Ok(true)
+        }
+    }
+}
+
+/// The current setup as a backup: every profile from the mouse plus the
+/// saved config files.
+fn current_backup(
+    nyth: &NythDevice,
+    openers: &OpenersConfig,
+    names: &ProfileNames,
+    autoswitch: &AutoSwitchConfig,
+    app_settings: &AppSettings,
+) -> Result<ConfigBackup, Box<dyn std::error::Error>> {
+    let profiles = (0..NYTH_PROFILE_NUM)
+        .map(|i| {
+            Ok(nyth
+                .export_profile(i, opener(openers, i), names.get(i).map(str::to_string))?
+                .with_auto_switch(autoswitch.apps_for_profile(i)))
+        })
+        .collect::<Result<Vec<_>, roccat_nyth_profile::Error>>()?;
+    Ok(ConfigBackup::new(
+        Some(format!(
+            "NewNyth {}",
+            roccat_nyth_profile::version_with_commit()
+        )),
+        profiles,
+        autoswitch,
+        app_settings,
+    ))
+}
+
+fn cmd_backup(file: Option<String>, force: bool) -> CmdResult {
+    let nyth = open_device()?;
+    let backup = current_backup(
+        &nyth,
+        &OpenersConfig::load(),
+        &ProfileNames::load(),
+        &AutoSwitchConfig::load(),
+        &AppSettings::load(),
+    )?;
+    if write_output(file.as_deref(), &backup.to_json(), force)? {
+        eprintln!("Config saved to {}.", file.unwrap_or_default());
+    }
+    Ok(())
+}
+
+fn cmd_restore(file: &str, dry_run: bool) -> CmdResult {
+    let restore = ConfigBackup::from_json(&read_input(file)?)?
+        .to_restore()
+        .map_err(problems)?;
+
+    let nyth = open_device()?;
+    let mut openers = OpenersConfig::load();
+    let mut names = ProfileNames::load();
+    let mut autoswitch = AutoSwitchConfig::load();
+    let mut app_settings = AppSettings::load();
+    let mut current = current_backup(&nyth, &openers, &names, &autoswitch, &app_settings)?;
+    current.created_with = None;
+    // Compare normalised values, so only real changes are listed.
+    let lines = profile_file::changes(&current, &restore.to_backup());
+    if lines.is_empty() {
+        println!("Nothing to change: the setup already matches the backup.");
+        return Ok(());
+    }
+    println!("{}:", if dry_run { "Would change" } else { "Changing" });
+    for l in &lines {
+        println!("  {l}");
+    }
+    if dry_run {
+        return Ok(());
+    }
+
+    restore.apply_pc_side(&mut openers, &mut names, &mut autoswitch, &mut app_settings);
+    openers.save()?;
+    names.save()?;
+    autoswitch.save()?;
+    app_settings.save()?;
+    nudge_daemon();
+    nyth.write_all_profiles(&restore.device_profiles())?;
     println!("Done.");
     Ok(())
 }
