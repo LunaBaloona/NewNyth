@@ -48,7 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while it waits.
 - Buttons and drop-down boxes in the configuration window now use the
   theme's blue-grey instead of egui's neutral grey, at the same
-  brightness.
+  brightness. The alternating rows on the Buttons and Auto-switch tabs
+  are darker (#1B1D20 and #121416), so the boxes on them stand out and
+  the rows stay clearly separated.
 - The Arch package no longer depends on `dbus`: nothing links libdbus
   since the move to zbus.
 

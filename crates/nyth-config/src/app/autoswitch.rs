@@ -345,11 +345,9 @@ impl NythConfigApp {
 
                                     for (slot, app) in apps.iter().enumerate() {
                                         // Same alternating bands as the
-                                        // button grids: light grey on the
-                                        // first row, then dark, and so on.
-                                        if slot % 2 == 0 {
-                                            band.paint(ui.cursor().min.y, row_h);
-                                        }
+                                        // button grids: light on the first
+                                        // row, then dark, and so on.
+                                        band.paint_row(slot, ui.cursor().min.y, row_h);
                                         ui.horizontal(|ui| {
                                             let name_w =
                                                 (ui.available_width() - 140.0).max(60.0);
