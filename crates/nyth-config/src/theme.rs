@@ -32,9 +32,13 @@ const LIFTED_HEADER: egui::Color32 = egui::Color32::from_rgb(0x2a, 0x2f, 0x35);
 const SURFACE: egui::Color32 = egui::Color32::from_rgb(0x1b, 0x1d, 0x20);
 /// Deepest background (canvas behind cards, text edit fields).
 const CANVAS: egui::Color32 = egui::Color32::from_rgb(0x12, 0x13, 0x14);
-/// Control backgrounds (buttons, combo boxes).
+/// Control backgrounds (checkboxes, slider rails, text fields' frames).
 const CONTROL: egui::Color32 = egui::Color32::from_rgb(0x2a, 0x2e, 0x33);
 const CONTROL_HOVER: egui::Color32 = egui::Color32::from_rgb(0x3a, 0x40, 0x46);
+/// Button and combo-box faces: as bright as egui's default grey, so they
+/// stand out from the cards as before, but tinted like the palette.
+const BUTTON: egui::Color32 = egui::Color32::from_rgb(0x33, 0x39, 0x3f);
+const BUTTON_HOVER: egui::Color32 = egui::Color32::from_rgb(0x3f, 0x46, 0x4d);
 /// Hairline borders between surfaces.
 pub const EDGE: egui::Color32 = egui::Color32::from_rgb(0x3a, 0x3f, 0x44);
 /// Inset backing behind the mouse illustrations on the Buttons tab: the
@@ -109,16 +113,22 @@ fn apply_colors(ctx: &egui::Context) {
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, EDGE);
 
     v.widgets.inactive.bg_fill = CONTROL;
+    // Buttons and combo boxes paint `weak_bg_fill`, not `bg_fill`; left at
+    // egui's default they came out neutral grey, off the palette.
+    v.widgets.inactive.weak_bg_fill = BUTTON;
+    v.widgets.open.weak_bg_fill = BUTTON;
     v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, INTERACTIVE);
     v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, EDGE);
 
     // Hover/active lean on the accent blue: the plain-grey tint egui
     // defaults to was nearly invisible on slider handles.
     v.widgets.hovered.bg_fill = CONTROL_HOVER;
+    v.widgets.hovered.weak_bg_fill = BUTTON_HOVER;
     v.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, ACCENT);
     v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
 
     v.widgets.active.bg_fill = ACCENT_DIM;
+    v.widgets.active.weak_bg_fill = ACCENT_DIM;
     v.widgets.active.fg_stroke = egui::Stroke::new(2.0, ACCENT);
     v.widgets.active.bg_stroke = egui::Stroke::new(1.0, ACCENT);
 
@@ -656,12 +666,9 @@ mod layout_tests {
             .collect()
     }
 
-    /// Button frames paint with egui's default `weak_bg_fill` (the
-    /// theme overrides `bg_fill` but not the weak variant, so that is
-    /// the colour buttons actually land on; recorded here so the
-    /// filter is honest about what it matches).
+    /// The colour button frames paint at rest.
     fn button_fill() -> egui::Color32 {
-        egui::Visuals::dark().widgets.inactive.weak_bg_fill
+        BUTTON
     }
 
     /// Every painted text with its bounding rect.
