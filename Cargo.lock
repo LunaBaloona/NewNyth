@@ -2139,7 +2139,6 @@ dependencies = [
  "log",
  "roccat-nyth-hid",
  "roccat-nyth-profile",
- "zbus",
 ]
 
 [[package]]
@@ -2153,7 +2152,6 @@ dependencies = [
  "log",
  "roccat-nyth-hid",
  "roccat-nyth-profile",
- "zbus",
 ]
 
 [[package]]
@@ -2165,7 +2163,6 @@ dependencies = [
  "log",
  "roccat-nyth-hid",
  "roccat-nyth-profile",
- "zbus",
 ]
 
 [[package]]
@@ -2984,6 +2981,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "zbus",
 ]
 
 [[package]]

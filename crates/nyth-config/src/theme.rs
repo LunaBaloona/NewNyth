@@ -32,9 +32,18 @@ const LIFTED_HEADER: egui::Color32 = egui::Color32::from_rgb(0x2a, 0x2f, 0x35);
 const SURFACE: egui::Color32 = egui::Color32::from_rgb(0x1b, 0x1d, 0x20);
 /// Deepest background (canvas behind cards, text edit fields).
 const CANVAS: egui::Color32 = egui::Color32::from_rgb(0x12, 0x13, 0x14);
-/// Control backgrounds (buttons, combo boxes).
+/// Control backgrounds (checkboxes, slider rails, text fields' frames).
 const CONTROL: egui::Color32 = egui::Color32::from_rgb(0x2a, 0x2e, 0x33);
 const CONTROL_HOVER: egui::Color32 = egui::Color32::from_rgb(0x3a, 0x40, 0x46);
+/// Alternating list rows (button mappings, auto-switch apps): first row
+/// dark, second light. Both sit well below [`BUTTON`], so the drop-down
+/// boxes on them stand out, while the two still read as separate rows.
+const ROW_LIGHT: egui::Color32 = egui::Color32::from_rgb(0x1b, 0x1d, 0x20);
+const ROW_DARK: egui::Color32 = egui::Color32::from_rgb(0x12, 0x14, 0x16);
+/// Button and combo-box faces: as bright as egui's default grey, so they
+/// stand out from the cards as before, but tinted like the palette.
+const BUTTON: egui::Color32 = egui::Color32::from_rgb(0x33, 0x39, 0x3f);
+const BUTTON_HOVER: egui::Color32 = egui::Color32::from_rgb(0x3f, 0x46, 0x4d);
 /// Hairline borders between surfaces.
 pub const EDGE: egui::Color32 = egui::Color32::from_rgb(0x3a, 0x3f, 0x44);
 /// Inset backing behind the mouse illustrations on the Buttons tab: the
@@ -109,16 +118,22 @@ fn apply_colors(ctx: &egui::Context) {
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, EDGE);
 
     v.widgets.inactive.bg_fill = CONTROL;
+    // Buttons and combo boxes paint `weak_bg_fill`, not `bg_fill`; left at
+    // egui's default they came out neutral grey, off the palette.
+    v.widgets.inactive.weak_bg_fill = BUTTON;
+    v.widgets.open.weak_bg_fill = BUTTON;
     v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, INTERACTIVE);
     v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, EDGE);
 
     // Hover/active lean on the accent blue: the plain-grey tint egui
     // defaults to was nearly invisible on slider handles.
     v.widgets.hovered.bg_fill = CONTROL_HOVER;
+    v.widgets.hovered.weak_bg_fill = BUTTON_HOVER;
     v.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, ACCENT);
     v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
 
     v.widgets.active.bg_fill = ACCENT_DIM;
+    v.widgets.active.weak_bg_fill = ACCENT_DIM;
     v.widgets.active.fg_stroke = egui::Stroke::new(2.0, ACCENT);
     v.widgets.active.bg_stroke = egui::Stroke::new(1.0, ACCENT);
 
@@ -221,13 +236,11 @@ pub const CARD_BODY_MARGIN: f32 = 8.0;
 /// adding the row's widgets so the content paints on top; the extent
 /// and painter must be captured outside layouts like `egui::Grid`,
 /// whose per-row available rect is only as wide as the current column.
-/// Same colour egui's striped rows use (`faint_bg_color`), keeping
-/// hand-banded rows consistent.
+/// Rows alternate [`ROW_LIGHT`] and [`ROW_DARK`].
 pub struct CardRowBand {
     left: f32,
     right: f32,
     painter: egui::Painter,
-    fill: egui::Color32,
 }
 
 impl CardRowBand {
@@ -239,17 +252,22 @@ impl CardRowBand {
             left: inner.left() - CARD_BODY_MARGIN,
             right: inner.right() + CARD_BODY_MARGIN,
             painter: ui.painter().clone(),
-            fill: ui.visuals().faint_bg_color,
         }
     }
 
-    /// Paint one band from `top` (the row's cursor y) down `height`.
-    pub fn paint(&self, top: f32, height: f32) {
+    /// Paint the band for row `index` (0-based: even rows dark, odd rows
+    /// light) from `top` (the row's cursor y) down `height`.
+    pub fn paint_row(&self, index: usize, top: f32, height: f32) {
         let rect = egui::Rect::from_min_max(
             egui::pos2(self.left, top),
             egui::pos2(self.right, top + height),
         );
-        self.painter.rect_filled(rect, 0.0, self.fill);
+        let fill = if index.is_multiple_of(2) {
+            ROW_DARK
+        } else {
+            ROW_LIGHT
+        };
+        self.painter.rect_filled(rect, 0.0, fill);
     }
 
     /// Paint a thin full-width rule (rounded ends), inset slightly from
@@ -644,8 +662,9 @@ mod layout_tests {
 
     /// Rects painted with the exact given fill colour. The theme's
     /// colours discriminate the widgets apart: HEADER marks header
-    /// strips, CONTROL marks button frames, CONTROL_HOVER marks row
-    /// bands, INTERACTIVE marks resting scrollbar handles.
+    /// strips, BUTTON marks button frames, ROW_DARK marks the dark row
+    /// bands (ROW_LIGHT doubles as the card body), INTERACTIVE marks
+    /// resting scrollbar handles.
     fn filled(out: &egui::FullOutput, color: egui::Color32) -> Vec<egui::Rect> {
         out.shapes
             .iter()
@@ -656,12 +675,9 @@ mod layout_tests {
             .collect()
     }
 
-    /// Button frames paint with egui's default `weak_bg_fill` (the
-    /// theme overrides `bg_fill` but not the weak variant, so that is
-    /// the colour buttons actually land on; recorded here so the
-    /// filter is honest about what it matches).
+    /// The colour button frames paint at rest.
     fn button_fill() -> egui::Color32 {
-        egui::Visuals::dark().widgets.inactive.weak_bg_fill
+        BUTTON
     }
 
     /// Every painted text with its bounding rect.
@@ -1037,17 +1053,27 @@ mod layout_tests {
         let out = scene(640.0, 1.0, |ui| {
             card(ui, "Banded rows", |ui| {
                 let band = CardRowBand::for_card(ui);
-                band.paint(ui.cursor().min.y, 12.0);
+                band.paint_row(0, ui.cursor().min.y, 12.0);
                 ui.label("row 0");
-                band.paint(ui.cursor().min.y, 12.0);
+                band.paint_row(1, ui.cursor().min.y, 12.0);
                 ui.label("row 1");
             });
         });
 
         let frame = card_frame(&out);
-        let bands = filled(&out, CONTROL_HOVER);
-        assert_eq!(bands.len(), 2, "both banded rows painted");
-        for band in bands {
+        // ROW_LIGHT is also the card body colour: keep only the 12 pt bands.
+        let bands = |c| -> Vec<egui::Rect> {
+            filled(&out, c)
+                .into_iter()
+                .filter(|r| (r.height() - 12.0).abs() <= TOL)
+                .collect()
+        };
+        let light = bands(ROW_LIGHT);
+        let dark = bands(ROW_DARK);
+        assert_eq!(dark.len(), 1, "row 0 painted dark");
+        assert_eq!(light.len(), 1, "row 1 painted light");
+        assert!(dark[0].bottom() <= light[0].top() + TOL, "dark row first");
+        for band in light.into_iter().chain(dark) {
             assert!(
                 band.width() >= frame.width() - 5.0,
                 "rule 14: the band spans the whole card (band {band:?} \

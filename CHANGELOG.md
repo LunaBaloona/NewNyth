@@ -46,6 +46,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   window while it reaches the daemon over D-Bus: those calls run in the
   background too, and the wizard shows "Checking the nythd service"
   while it waits.
+- Buttons and drop-down boxes in the configuration window now use the
+  theme's blue-grey instead of egui's neutral grey, at the same
+  brightness. The alternating rows on the Buttons and Auto-switch tabs
+  are darker (#121416 and #1B1D20, starting with the darker), so the boxes on them stand out and
+  the rows stay clearly separated.
+- The Arch package no longer depends on `dbus`: nothing links libdbus
+  since the move to zbus.
+
+### Fixed
+
+- One press of a special mouse button can no longer act twice if both
+  of the mouse's USB interfaces report it.
+- Stopping the daemon while it is still waiting for KWin to start can
+  no longer leave its window-tracking script loaded in KWin.
+- A wrongly sized HID report is now reported as an error instead of
+  crashing the program that sent it.
 
 ## [1.0.0] - 2026-11-27
 

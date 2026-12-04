@@ -136,42 +136,89 @@ fn try_install_kwin_script() -> bool {
     }
 }
 
-/// Spawn a background thread that keeps trying to install the KWin script
-/// until it succeeds or times out. Non-blocking — returns immediately.
-pub fn start_kwin_installer() {
-    std::thread::Builder::new()
+/// The background KWin script installer, which keeps trying until the
+/// script loads or [`KWIN_RETRY_TIMEOUT`] passes.
+///
+/// Dropping it stops the retries and waits for the thread. Shutdown drops
+/// it before unloading the script, so a late retry can never load the
+/// script again after the unload.
+#[must_use = "dropping the installer stops it at once"]
+pub struct KwinInstaller {
+    stop: Option<mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for KwinInstaller {
+    fn drop(&mut self) {
+        // Closing the channel wakes the thread out of its wait.
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Start the installer thread. Non-blocking: returns at once.
+pub fn start_kwin_installer() -> KwinInstaller {
+    spawn_installer(
+        try_install_kwin_script,
+        KWIN_RETRY_INTERVAL,
+        KWIN_RETRY_TIMEOUT,
+    )
+}
+
+/// The installer with its install step and timings passed in, so tests
+/// can run it without KWin.
+fn spawn_installer<F>(mut try_install: F, interval: Duration, timeout: Duration) -> KwinInstaller
+where
+    F: FnMut() -> bool + Send + 'static,
+{
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let thread = std::thread::Builder::new()
         .name("newnyth-kwin-installer".into())
-        .spawn(|| {
-            // First attempt — may succeed if KWin is already running.
-            if try_install_kwin_script() {
+        .spawn(move || {
+            // First attempt: may succeed if KWin is already running.
+            if try_install() {
                 return;
             }
 
             log::info!(
                 "KWin not ready yet - will retry every {}s for up to {}s",
-                KWIN_RETRY_INTERVAL.as_secs(),
-                KWIN_RETRY_TIMEOUT.as_secs()
+                interval.as_secs(),
+                timeout.as_secs()
             );
 
             let start = Instant::now();
             loop {
-                std::thread::sleep(KWIN_RETRY_INTERVAL);
+                // Wait one interval, or stop at once when the daemon
+                // shuts down (the sender is dropped).
+                match stop_rx.recv_timeout(interval) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    _ => {
+                        log::debug!("KWin installer stopped");
+                        return;
+                    }
+                }
 
-                if start.elapsed() > KWIN_RETRY_TIMEOUT {
+                if start.elapsed() > timeout {
                     log::warn!(
                         "KWin script installation timed out after {}s. \
                          Auto-switch will rely on xdotool (XWayland apps only).",
-                        KWIN_RETRY_TIMEOUT.as_secs()
+                        timeout.as_secs()
                     );
                     return;
                 }
 
-                if try_install_kwin_script() {
+                if try_install() {
                     return;
                 }
             }
         })
         .expect("Failed to spawn KWin installer thread");
+    KwinInstaller {
+        stop: Some(stop_tx),
+        thread: Some(thread),
+    }
 }
 
 /// Unload the KWin script on shutdown.
@@ -305,7 +352,10 @@ fn xdotool_get_class() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_active_window;
+    use super::{parse_active_window, spawn_installer};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn active_window_file_is_trimmed() {
@@ -319,5 +369,82 @@ mod tests {
     fn blank_active_window_reports_nothing() {
         assert_eq!(parse_active_window("").as_deref(), None);
         assert_eq!(parse_active_window(" \n\t").as_deref(), None);
+    }
+
+    /// An installer that never succeeds, counting its attempts.
+    fn failing(attempts: &Arc<AtomicUsize>) -> impl FnMut() -> bool + Send + 'static {
+        let attempts = Arc::clone(attempts);
+        move || {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            false
+        }
+    }
+
+    #[test]
+    fn dropping_the_installer_stops_it_mid_wait() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        // A long interval: only the stop can end the wait quickly.
+        let installer = spawn_installer(
+            failing(&attempts),
+            Duration::from_secs(60),
+            Duration::from_secs(600),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while attempts.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < deadline, "first attempt never ran");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let dropped = Instant::now();
+        drop(installer);
+        assert!(
+            dropped.elapsed() < Duration::from_secs(5),
+            "drop must not wait out the interval"
+        );
+        // Joined: no attempt can follow the drop.
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn installer_retries_until_it_succeeds() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&attempts);
+        let installer = spawn_installer(
+            move || counter.fetch_add(1, Ordering::SeqCst) == 2,
+            Duration::from_millis(1),
+            Duration::from_secs(600),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while attempts.load(Ordering::SeqCst) < 3 {
+            assert!(Instant::now() < deadline, "retries stalled");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(installer);
+        // The third attempt succeeded, so there is no fourth.
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn installer_gives_up_after_the_timeout() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let installer = spawn_installer(
+            failing(&attempts),
+            Duration::from_millis(1),
+            Duration::from_millis(20),
+        );
+        // Dropping joins the thread, which ends by itself at the timeout.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while attempts.load(Ordering::SeqCst) < 2 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let settled = attempts.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            settled,
+            "still retrying after the timeout"
+        );
+        drop(installer);
     }
 }

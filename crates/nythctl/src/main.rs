@@ -149,30 +149,6 @@ fn format_light(light: &Light) -> String {
     format!("#{:02x}{:02x}{:02x}", light.red, light.green, light.blue)
 }
 
-/// Notify the nythd daemon about a profile change via D-Bus.
-/// Silently does nothing if the daemon isn't running or D-Bus is unavailable.
-fn notify_daemon_profile_changed(profile_number: u8) {
-    let Ok(conn) = zbus::blocking::connection::Builder::session()
-        .map(|b| b.method_timeout(std::time::Duration::from_millis(500)))
-        .and_then(|b| b.build())
-    else {
-        return; // No session bus — daemon not reachable.
-    };
-
-    let proxy: zbus::blocking::Proxy<'_> = match zbus::blocking::proxy::Builder::new(&conn)
-        .destination("org.roccat.Nyth")
-        .and_then(|b| b.path("/org/roccat/Nyth"))
-        .and_then(|b| b.interface("org.roccat.Nyth"))
-        .and_then(|b| b.build())
-    {
-        Ok(p) => p,
-        Err(_) => return,
-    };
-
-    // Call ProfileChangedOutside(number) - result is advisory only.
-    let _: Result<(), _> = proxy.call("ProfileChangedOutside", &(profile_number,));
-}
-
 // ─── Commands ───────────────────────────────────────────────────────
 
 fn cmd_detect() -> Result<(), roccat_nyth_profile::Error> {
@@ -247,7 +223,7 @@ fn cmd_profile(action: Option<ProfileAction>) -> Result<(), roccat_nyth_profile:
             println!("Switched to profile {number}.");
 
             // Notify the daemon (if running) so it updates its state.
-            notify_daemon_profile_changed(number);
+            roccat_nyth_profile::daemon_client::notify_profile_changed(number);
         }
     }
 

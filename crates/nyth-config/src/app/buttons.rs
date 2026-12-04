@@ -233,9 +233,7 @@ impl NythConfigApp {
                 .striped(false)
                 .show(ui, |ui| {
                     for (row_i, i) in group.enumerate() {
-                        if row_i % 2 == 0 {
-                            band.paint(ui.cursor().min.y, row_h);
-                        }
+                        band.paint_row(row_i, ui.cursor().min.y, row_h);
                         let is_selected = self.selected_button == Some(i);
                         let btn = &mut buttons.buttons[i];
                         let name = if i >= NYTH_PHYSICAL_BUTTON_NUM {

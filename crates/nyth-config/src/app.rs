@@ -205,7 +205,7 @@ impl NythConfigApp {
         let wake_ctx = cc.egui_ctx.clone();
         let mut worker = Worker::spawn(
             roccat_nyth_profile::NythDevice::open_first,
-            crate::state::notify_daemon_profile_changed,
+            roccat_nyth_profile::daemon_client::notify_profile_changed,
             move || wake_ctx.request_repaint(),
         );
         worker.submit(Job::Load, Then::Loaded { initial: true });
@@ -830,8 +830,10 @@ impl NythConfigApp {
 
         // ── Poll for captured app (when in capture mode) ───
         if self.capturing_for.is_some() {
-            if let Some(app_class) = DeviceState::poll_captured_app() {
-                let (profile_idx, slot_idx) = self.capturing_for.take().unwrap();
+            if let Some((profile_idx, slot_idx)) = self.capturing_for
+                && let Some(app_class) = DeviceState::poll_captured_app()
+            {
+                self.capturing_for = None;
                 // One app class may belong to only one mouse profile, so
                 // check the other profiles before touching this one and
                 // name the owner if there is a conflict.

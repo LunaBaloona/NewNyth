@@ -32,10 +32,10 @@ pub enum Reply {
 
 /// The real daemon, over the session bus.
 pub fn session_bus(call: Call) -> Reply {
-    use crate::state::DeviceState;
+    use roccat_nyth_profile::daemon_client;
     match call {
-        Call::ConfigChanged => Reply::ConfigChanged(DeviceState::notify_daemon_config_changed()),
-        Call::IsRunning => Reply::IsRunning(DeviceState::daemon_alive()),
+        Call::ConfigChanged => Reply::ConfigChanged(daemon_client::notify_config_changed()),
+        Call::IsRunning => Reply::IsRunning(daemon_client::daemon_running()),
     }
 }
 

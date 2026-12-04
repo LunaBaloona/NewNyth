@@ -165,7 +165,12 @@ impl NythDbusServer {
     }
 
     pub fn state(&self) -> DaemonState {
-        self.state.lock().unwrap().clone()
+        // A panic elsewhere while holding the lock must not take the
+        // daemon down with it: the state is plain data, still usable.
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn clear_reload_flags(&self) {

@@ -8,7 +8,6 @@ arch=('x86_64')
 url="https://github.com/LunaBaloona/NewNyth"
 license=('GPL-2.0-or-later')
 depends=(
-    'dbus'
     'libxkbcommon'
     'wayland'
     'libx11'

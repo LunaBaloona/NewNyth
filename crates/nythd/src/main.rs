@@ -236,10 +236,12 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     // just ignore non-SpecialReport packets.
     let (merged_tx, event_rx) = std::sync::mpsc::channel();
     let mut reader_count = 0;
-    for dev_info in &all_devices {
+    // One press must never act twice if both nodes deliver it.
+    let filter = std::sync::Arc::new(events::CrossNodeFilter::default());
+    for (node, dev_info) in all_devices.iter().enumerate() {
         let path = dev_info.hidraw_path.to_string_lossy().to_string();
         let tx = merged_tx.clone();
-        match events::start_event_reader_with_sender(&path, tx) {
+        match events::start_event_reader_with_sender(&path, node, filter.clone(), tx) {
             Ok(()) => {
                 reader_count += 1;
                 log::info!(
@@ -284,7 +286,7 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     let mut config_stamp = config_stamp_now();
 
     // Install KWin watcher script (retries in background if KWin isn't ready yet).
-    window_watcher::start_kwin_installer();
+    let kwin_installer = window_watcher::start_kwin_installer();
 
     let window_rx = window_watcher::start_window_poller();
 
@@ -343,7 +345,9 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
         }
     }
 
-    // Cleanup.
+    // Cleanup. Stop the installer first so no late retry can load the
+    // script again after the unload.
+    drop(kwin_installer);
     window_watcher::unload_kwin_script();
 
     // Disable driver mode on shutdown if we still have the device.

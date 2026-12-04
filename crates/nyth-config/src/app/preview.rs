@@ -200,8 +200,21 @@ pub fn render(
     img
 }
 
+/// The simulated mouse's profiles and control unit, read the way the
+/// window reads a real mouse.
+fn simulated_snapshot() -> crate::device::Snapshot {
+    let mock = roccat_nyth_hid::mock::MockNyth::new();
+    let info = mock.device_info();
+    let device = Ok(roccat_nyth_profile::NythDevice::with_transport(mock, info));
+    match crate::device::run_job(device, crate::device::Job::Load, &|_| {}) {
+        crate::device::Outcome::Loaded(Ok(snapshot)) => snapshot,
+        _ => panic!("the simulated mouse did not load"),
+    }
+}
+
 /// A connected mouse with a realistic auto-switch setup.
 fn sample_state() -> DeviceState {
+    let snapshot = simulated_snapshot();
     use roccat_nyth_profile::config::{AutoSwitchConfig, OpenersConfig, ProfileNames};
     let mut autoswitch = AutoSwitchConfig {
         enabled: true,
@@ -226,14 +239,14 @@ fn sample_state() -> DeviceState {
         hidraw_path: "/dev/hidraw4".into(),
         firmware: "1.10".into(),
         active_profile: 1,
-        profiles: vec![None; NYTH_PROFILE_NUM as usize],
+        profiles: snapshot.profiles,
         connected: true,
         error_message: None,
         openers: OpenersConfig::default(),
         autoswitch,
         profile_names: names,
         app_settings: roccat_nyth_profile::config::AppSettings::default(),
-        control_unit: None,
+        control_unit: snapshot.control_unit,
     }
 }
 
@@ -253,6 +266,7 @@ fn sample_app(section: Section) -> NythConfigApp {
         crate::daemon::DaemonLink::spawn(|_| crate::daemon::Reply::IsRunning(false), || {});
     let mut app = NythConfigApp::build(sample_state(), worker, daemon, false);
     app.selected_profile = 1;
+    app.load_pending_from_profile();
     app.section = section;
     app.profile_name_buf = std::array::from_fn(|i| {
         app.state
@@ -284,6 +298,31 @@ fn preview_autoswitch() {
         let mut app = sample_app(Section::AutoSwitch);
         let img = render(&ctx, w, h, 1.6, 8, |ui| app.draw(ui));
         let path = dir.join(format!("autoswitch-{label}.png"));
+        img.save(&path).unwrap();
+        eprintln!("wrote {}", path.display());
+    }
+}
+
+/// Render every tab at the user's 160 % scale.
+#[test]
+#[ignore = "writes PNGs; run with NEWNYTH_PREVIEW_DIR set"]
+fn preview_tabs() {
+    let Some(dir) = out_dir() else {
+        eprintln!("NEWNYTH_PREVIEW_DIR not set, nothing written");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    for (label, section) in [
+        ("settings", Section::Settings),
+        ("buttons", Section::Buttons),
+        ("advanced", Section::Advanced),
+        ("lighting", Section::Lighting),
+    ] {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut app = sample_app(section);
+        let img = render(&ctx, 1200.0, 820.0, 1.6, 8, |ui| app.draw(ui));
+        let path = dir.join(format!("tab-{label}.png"));
         img.save(&path).unwrap();
         eprintln!("wrote {}", path.display());
     }

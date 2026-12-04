@@ -3,38 +3,6 @@
 use roccat_nyth_hid::protocol::*;
 use roccat_nyth_profile::config::{AppSettings, AutoSwitchConfig, OpenersConfig, ProfileNames};
 
-/// Session-bus connection with a call timeout. zbus 5 sets timeouts per
-/// connection (dbus 0.9 set them per proxy), so each GUI client call opens
-/// a short-lived connection.
-fn zbus_client(timeout: std::time::Duration) -> Result<zbus::blocking::Connection, zbus::Error> {
-    zbus::blocking::connection::Builder::session()
-        .map(|b| b.method_timeout(timeout))
-        .and_then(|b| b.build())
-}
-
-/// Tell the nythd daemon about a profile switch it cannot observe itself.
-/// Runs on the device thread after the GUI switched the profile.
-/// Writing the active-profile byte on the device produces no hardware event,
-/// so without this nudge the daemon's record of the current profile goes
-/// stale and its later decisions (auto-switch, application buttons) use the
-/// wrong profile. Same pattern as nythctl's notifier: the result is advisory
-/// and failures are ignored (no daemon, or no session bus).
-pub fn notify_daemon_profile_changed(profile_number: u8) {
-    let Ok(conn) = zbus_client(std::time::Duration::from_millis(500)) else {
-        return;
-    };
-    let proxy: zbus::blocking::Proxy<'_> = match zbus::blocking::proxy::Builder::new(&conn)
-        .destination("org.roccat.Nyth")
-        .and_then(|b| b.path("/org/roccat/Nyth"))
-        .and_then(|b| b.interface("org.roccat.Nyth"))
-        .and_then(|b| b.build())
-    {
-        Ok(p) => p,
-        Err(_) => return,
-    };
-    let _: Result<(), _> = proxy.call("ProfileChangedOutside", &(profile_number,));
-}
-
 pub use crate::device::ProfileState;
 
 /// All device state needed by the GUI.
@@ -135,26 +103,6 @@ impl DeviceState {
         let _ = std::fs::remove_file(dir.join("tcu_event.txt"));
     }
 
-    /// Whether the nythd service currently owns its D-Bus name. The
-    /// calibration wizard needs it to see the device's completion event.
-    pub fn daemon_alive() -> bool {
-        let Ok(conn) = zbus_client(std::time::Duration::from_millis(500)) else {
-            return false;
-        };
-        let proxy: zbus::blocking::Proxy<'_> = match zbus::blocking::proxy::Builder::new(&conn)
-            .destination("org.freedesktop.DBus")
-            .and_then(|b| b.path("/org/freedesktop/DBus"))
-            .and_then(|b| b.interface("org.freedesktop.DBus"))
-            .and_then(|b| b.build())
-        {
-            Ok(p) => p,
-            Err(_) => return false,
-        };
-        proxy
-            .call("NameHasOwner", &("org.roccat.Nyth",))
-            .unwrap_or(false)
-    }
-
     pub fn save_openers(&self) -> Result<(), String> {
         self.openers.save()
     }
@@ -169,25 +117,6 @@ impl DeviceState {
 
     pub fn save_settings(&self) -> Result<(), String> {
         self.app_settings.save()
-    }
-
-    /// Tell the daemon to reload its config files.
-    ///
-    /// Returns an error if the session bus or the daemon is unreachable.
-    /// The daemon also polls its config files' mtime, so a failed nudge
-    /// only delays pickup by roughly a second — it never loses the change.
-    pub fn notify_daemon_config_changed() -> Result<(), String> {
-        let conn = zbus_client(std::time::Duration::from_millis(500))
-            .map_err(|e| format!("no session D-Bus: {}", e))?;
-        let proxy: zbus::blocking::Proxy<'_> = zbus::blocking::proxy::Builder::new(&conn)
-            .destination("org.roccat.Nyth")
-            .and_then(|b| b.path("/org/roccat/Nyth"))
-            .and_then(|b| b.interface("org.roccat.Nyth"))
-            .and_then(|b| b.build())
-            .map_err(|e| format!("daemon call failed: {}", e))?;
-        proxy
-            .call::<_, _, ()>("ConfigurationChangedOutside", &())
-            .map_err(|e| format!("daemon call failed: {}", e))
     }
 
     /// Ask the daemon to capture the next focused window.
