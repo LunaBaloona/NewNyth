@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NewNyth — build all release artifacts from a release build.
+# NewNyth — build all release artefacts from a release build.
 #
 #   packaging/make-packages.sh <version> [binary-dir] [repo-root]
 #
@@ -107,5 +107,5 @@ echo "==> SHA256SUMS.txt"
 ( cd "$OUT" && sha256sum -- *.tar.gz *.deb *.rpm 2>/dev/null > SHA256SUMS.txt )
 rm -rf "$OUT/stage"
 
-echo "--- artifacts in $OUT ---"
+echo "--- artefacts in $OUT ---"
 ls -lh "$OUT"

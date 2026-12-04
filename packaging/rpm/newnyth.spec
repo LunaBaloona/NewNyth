@@ -126,7 +126,7 @@ gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || :
 
 * Sat Nov 07 2026 NewNyth Contributors - 0.9.4-1
 - PC-side profile names with inline rename and tooltips.
-- TCU surface-calibration wizard and DCU lift-off keep/discard dialog.
+- TCU surface-calibration wizard and DCU lift-off keep/discard dialogue.
 
 * Sat Nov 07 2026 NewNyth Contributors - 0.9.3-1
 - .deb and .rpm built automatically by the release workflow.

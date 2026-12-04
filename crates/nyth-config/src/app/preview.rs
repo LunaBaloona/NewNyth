@@ -249,7 +249,9 @@ fn sample_app(section: Section) -> NythConfigApp {
         |_| {},
         || {},
     );
-    let mut app = NythConfigApp::build(sample_state(), worker, false);
+    let daemon =
+        crate::daemon::DaemonLink::spawn(|_| crate::daemon::Reply::IsRunning(false), || {});
+    let mut app = NythConfigApp::build(sample_state(), worker, daemon, false);
     app.selected_profile = 1;
     app.section = section;
     app.profile_name_buf = std::array::from_fn(|i| {

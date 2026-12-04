@@ -7,7 +7,7 @@ in the running app, not just against its docs. Future GUI work should
 follow these, and the planned headless layout test should encode them as
 assertions.
 
-## Centering
+## Centring
 
 1. `Ui::horizontal_centered` centres on the cross axis, which for a
    horizontal layout is the *vertical* axis. It never centres content

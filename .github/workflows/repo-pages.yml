@@ -7,7 +7,7 @@ name: Package repositories
 # repositories automatically.
 #
 # Requires repository secrets (see docs/RELEASING.md):
-#   NEWNYTH_GPG_PRIVATE_KEY  ASCII-armored repo signing private key
+#   NEWNYTH_GPG_PRIVATE_KEY  ASCII-armoured repo signing private key
 #   NEWNYTH_GPG_PASSPHRASE   its passphrase
 
 on:
