@@ -9,7 +9,7 @@ use std::os::unix::io::AsRawFd;
 
 use crate::error::{ControlStatus, Error, Result};
 use crate::protocol::{ControlReport, ReportId};
-use crate::transport::Transport;
+use crate::transport::{Transport, check_report_len};
 
 // ─── ioctl definitions ──────────────────────────────────────────────
 //
@@ -19,10 +19,6 @@ use crate::transport::Transport;
 //
 // nix's ioctl macros use the direction + type + nr + size encoding.
 // We define read_write ioctls parameterised by a byte-slice length.
-
-/// Maximum HID feature report size we'll ever send/receive.
-/// The largest Nyth report is the macro at 1026 bytes; round up.
-const MAX_REPORT_SIZE: usize = 2048;
 
 // Linux ioctl number encoding:
 //   _IOC(dir, type, nr, size) = (dir << 30) | (size << 16) | (type << 8) | nr
@@ -135,7 +131,7 @@ impl HidrawDevice {
     /// `report_id` is written into `buf[0]` before the ioctl, and the
     /// device fills the remaining bytes with the report data.
     pub fn read_feature_report(&self, report_id: u8, buf: &mut [u8]) -> Result<()> {
-        assert!(!buf.is_empty() && buf.len() <= MAX_REPORT_SIZE);
+        check_report_len(buf.len())?;
         buf[0] = report_id;
 
         let ret = unsafe {
@@ -166,7 +162,7 @@ impl HidrawDevice {
     ///
     /// `buf[0]` must already contain the report ID.
     pub fn write_feature_report(&self, buf: &[u8]) -> Result<()> {
-        assert!(!buf.is_empty() && buf.len() <= MAX_REPORT_SIZE);
+        check_report_len(buf.len())?;
 
         let ret = unsafe {
             nix::libc::ioctl(

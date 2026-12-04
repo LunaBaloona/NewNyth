@@ -49,7 +49,7 @@ pub use nix::errno::Errno;
 use crate::device::NythDeviceInfo;
 use crate::error::{ControlStatus, Error, Result};
 use crate::protocol::*;
-use crate::transport::Transport;
+use crate::transport::{Transport, check_report_len};
 
 /// The path a [`MockNyth`] reports for itself.
 pub const MOCK_PATH: &str = "/dev/hidraw-mock";
@@ -491,6 +491,8 @@ impl Transport for MockNyth {
 
     fn read_feature_report(&self, report_id: u8, buf: &mut [u8]) -> Result<()> {
         const OP: &str = "HIDIOCGFEATURE";
+        // Same gate as the real device: a bad length never reaches it.
+        check_report_len(buf.len())?;
         let mut st = self.st();
         let locked = st.lock_depth > 0;
         st.ops.push(Op::Read {
@@ -514,6 +516,7 @@ impl Transport for MockNyth {
 
     fn write_feature_report(&self, buf: &[u8]) -> Result<()> {
         const OP: &str = "HIDIOCSFEATURE";
+        check_report_len(buf.len())?;
         let mut st = self.st();
         let locked = st.lock_depth > 0;
         st.ops.push(Op::Write {
@@ -561,6 +564,28 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn bad_report_lengths_are_errors_and_never_reach_the_device() {
+        let mock = MockNyth::new();
+        let too_big = vec![0u8; crate::transport::MAX_REPORT_SIZE + 1];
+        for result in [
+            mock.read_feature_report(0x06, &mut []),
+            mock.read_feature_report(0x06, &mut too_big.clone()),
+            mock.write_feature_report(&[]),
+            mock.write_feature_report(&too_big),
+        ] {
+            assert!(
+                matches!(result, Err(Error::ReportSize { max: 2048, .. })),
+                "{result:?}"
+            );
+        }
+        assert!(mock.ops().is_empty(), "nothing may reach the device");
+        // The limit itself passes the gate and reaches the device.
+        let mut max = vec![0u8; crate::transport::MAX_REPORT_SIZE];
+        let _ = mock.read_feature_report(0x06, &mut max);
+        assert_eq!(mock.ops().len(), 1);
     }
 
     #[test]

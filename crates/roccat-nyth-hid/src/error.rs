@@ -39,6 +39,9 @@ pub enum Error {
         step: u16,
     },
 
+    #[error("HID report of {len} bytes is outside 1..={max}")]
+    ReportSize { len: usize, max: usize },
+
     #[error("Checksum mismatch: expected {expected:#06x}, got {actual:#06x}")]
     Checksum { expected: u16, actual: u16 },
 

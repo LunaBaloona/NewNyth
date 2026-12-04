@@ -16,7 +16,25 @@
 
 use std::time::{Duration, Instant};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
+
+/// Largest feature report a transport accepts. The largest Nyth report
+/// is the 1026-byte macro; the limit leaves headroom.
+pub const MAX_REPORT_SIZE: usize = 2048;
+
+/// Reject a report buffer no device could take: empty (there is no byte
+/// for the report ID) or over [`MAX_REPORT_SIZE`]. Every transport calls
+/// this first, so a bad length is an error, never a panic or an ioctl
+/// with a nonsense size.
+pub fn check_report_len(len: usize) -> Result<()> {
+    if len == 0 || len > MAX_REPORT_SIZE {
+        return Err(Error::ReportSize {
+            len,
+            max: MAX_REPORT_SIZE,
+        });
+    }
+    Ok(())
+}
 
 /// A device that speaks Nyth HID feature reports.
 ///
