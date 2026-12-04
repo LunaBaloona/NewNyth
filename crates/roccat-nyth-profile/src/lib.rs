@@ -33,6 +33,7 @@ pub use roccat_nyth_hid::protocol;
 
 pub mod config;
 pub mod daemon_client;
+pub mod profile_file;
 
 /// Program version plus the short git commit this binary was built
 /// from, e.g. "0.9.5 #4d0e5a7". Shared by every NewNyth binary so any

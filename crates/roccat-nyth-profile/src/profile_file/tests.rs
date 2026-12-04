@@ -1,0 +1,351 @@
+use super::*;
+
+fn default_settings() -> ProfileSettings {
+    bytemuck::pod_read_unaligned(&ProfileSettings::DEFAULT_BYTES)
+}
+
+fn finalised(mut s: ProfileSettings) -> Vec<u8> {
+    s.finalize(0);
+    bytemuck::bytes_of(&s).to_vec()
+}
+
+/// A small deterministic generator, so "random" cases repeat exactly.
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// Settings with every field set to a random value the format can hold.
+fn random_settings(r: &mut Lcg) -> ProfileSettings {
+    let mut s = default_settings();
+    for i in 0..NYTH_CPI_LEVELS_NUM {
+        s.set_cpi_level(i, NYTH_CPI_MIN + NYTH_CPI_STEP * r.below(1181) as u16);
+    }
+    s.cpi_levels_enabled = r.below(32) as u8;
+    s.cpi_active = r.below(5) as u8;
+    s.sensitivity_x = 1 + r.below(11) as u8;
+    s.sensitivity_y = 1 + r.below(11) as u8;
+    s.advanced_sensitivity = r.below(2) as u8;
+    s.polling_rate = 1 + r.below(4) as u8;
+    s.light_effect = r.below(5) as u8;
+    s.effect_speed = 1 + r.below(3) as u8;
+    s.color_effect = r.below(4) as u8;
+    s.lights_enabled = [0x00, 0x01, 0x02, 0x03][r.below(4) as usize]
+        | [0x00, 0x10, 0x20, 0x30][r.below(4) as usize];
+    for l in &mut s.lights {
+        *l = Light {
+            index: r.below(256) as u8,
+            red: r.below(256) as u8,
+            green: r.below(256) as u8,
+            blue: r.below(256) as u8,
+        };
+    }
+    s
+}
+
+fn random_buttons(r: &mut Lcg) -> ProfileButtons {
+    let mut b: ProfileButtons = bytemuck::Zeroable::zeroed();
+    for button in &mut b.buttons {
+        // Mostly named actions, sometimes a byte with no name.
+        let button_type = if r.below(10) == 0 {
+            0xe0 + r.below(16) as u8
+        } else {
+            ACTIONS[r.below(ACTIONS.len() as u64) as usize].0
+        };
+        *button = match button_type {
+            SHORTCUT => Button {
+                button_type,
+                modifier: r.below(32) as u8,
+                key: keys::KEYS[r.below(keys::KEYS.len() as u64) as usize].id,
+            },
+            // Extra bytes on other actions survive too.
+            _ if r.below(4) == 0 => Button {
+                button_type,
+                modifier: r.below(256) as u8,
+                key: r.below(256) as u8,
+            },
+            _ => Button {
+                button_type,
+                modifier: 0,
+                key: 0,
+            },
+        };
+    }
+    b
+}
+
+#[test]
+fn default_settings_round_trip_to_the_same_bytes() {
+    let s = default_settings();
+    let back = Settings::from_device(&s).to_device().unwrap();
+    assert_eq!(finalised(back), finalised(s));
+}
+
+#[test]
+fn random_settings_round_trip_to_the_same_bytes() {
+    let mut r = Lcg(7);
+    for _ in 0..2000 {
+        let s = random_settings(&mut r);
+        let file = Settings::from_device(&s);
+        // Through JSON text too, as a real export and import would go.
+        let text = serde_json::to_string(&file).unwrap();
+        let parsed: Settings = serde_json::from_str(&text).unwrap();
+        let back = parsed.to_device().unwrap();
+        assert_eq!(finalised(back), finalised(s), "{text}");
+    }
+}
+
+#[test]
+fn random_buttons_round_trip_to_the_same_bytes() {
+    let mut r = Lcg(11);
+    for _ in 0..500 {
+        let b = random_buttons(&mut r);
+        let file = Buttons::from_device(&b, |_| None);
+        let text = serde_json::to_string(&file).unwrap();
+        let parsed: Buttons = serde_json::from_str(&text).unwrap();
+        let (back, _) = parsed.to_device().unwrap();
+        assert_eq!(back.buttons, b.buttons, "{text}");
+    }
+}
+
+#[test]
+fn open_application_commands_travel_with_their_buttons() {
+    let mut b: ProfileButtons = bytemuck::Zeroable::zeroed();
+    b.buttons[8].button_type = OPEN_APPLICATION; // Side 1
+    b.buttons[29].button_type = OPEN_APPLICATION; // Shift+Side 2
+    b.buttons[3].button_type = OPEN_APPLICATION; // no command saved
+    let file = Buttons::from_device(&b, |i| match i {
+        8 => Some("kate".into()),
+        29 => Some("dolphin --new-window".into()),
+        // A command left behind on a button that no longer opens an
+        // application is not exported.
+        0 => Some("stale".into()),
+        _ => None,
+    });
+    assert_eq!(file.standard.side_1.command.as_deref(), Some("kate"));
+    assert_eq!(file.standard.wheel_up.command, None);
+    assert_eq!(file.standard.left.command, None);
+    let (_, commands) = file.to_device().unwrap();
+    assert_eq!(
+        commands,
+        vec![
+            (8, "kate".to_string()),
+            (29, "dolphin --new-window".to_string())
+        ]
+    );
+}
+
+#[test]
+fn shortcuts_read_and_write_by_name() {
+    assert_eq!(shortcut_text(0b0000_0110, 0x04), "ctrl+shift+a");
+    assert_eq!(shortcut_text(1 << 4, 0x3e), "super+f5");
+    assert_eq!(shortcut_text(0, 0x57), "numpad_plus");
+    assert_eq!(shortcut_text(0b0000_0001, 0x66), "raw:1+raw:102");
+    assert_eq!(parse_shortcut("Ctrl+Shift+A"), Ok((0b0000_0110, 0x04)));
+    assert_eq!(parse_shortcut("win + f5"), Ok((1 << 4, 0x3e)));
+    assert_eq!(parse_shortcut("meta+numpad_plus"), Ok((1 << 4, 0x57)));
+    assert_eq!(parse_shortcut("raw:1+raw:102"), Ok((1, 102)));
+    assert!(parse_shortcut("ctrl+").unwrap_err().contains("unknown key"));
+    assert!(
+        parse_shortcut("hyper+a")
+            .unwrap_err()
+            .contains("unknown modifier")
+    );
+}
+
+#[test]
+fn polling_rate_accepts_the_obvious_spellings() {
+    for text in ["1000hz", "1000 Hz", "1000", " 1000HZ "] {
+        assert_eq!(polling_value(text), Some(4), "{text}");
+    }
+    assert_eq!(polling_value("raw:9"), Some(9));
+    assert_eq!(polling_value("2000hz"), None);
+}
+
+/// The default profile, written out. This pins the version 1 format:
+/// if this test has to change, the format changed, which needs a new
+/// version number and a reader for the old one.
+#[test]
+fn default_profile_file_is_pinned() {
+    let mut b: ProfileButtons = bytemuck::Zeroable::zeroed();
+    b.buttons[0].button_type = 0x01;
+    b.buttons[8] = Button {
+        button_type: SHORTCUT,
+        modifier: 1 << 2,
+        key: 0x06,
+    };
+    b.buttons[9].button_type = OPEN_APPLICATION;
+    let file = ProfileFile::new(
+        Some("Gaming".into()),
+        Settings::from_device(&default_settings()),
+        Buttons::from_device(&b, |i| (i == 9).then(|| "steam".to_string())),
+    );
+    let text = file.to_json();
+    let expected_start = r##"{
+  "format": "newnyth-profile",
+  "version": 1,
+  "name": "Gaming",
+  "settings": {
+    "cpi": {
+      "levels": [
+        {
+          "value": 800,
+          "enabled": true
+        },
+        {
+          "value": 1600,
+          "enabled": true
+        },
+        {
+          "value": 3200,
+          "enabled": true
+        },
+        {
+          "value": 6400,
+          "enabled": true
+        },
+        {
+          "value": 12000,
+          "enabled": true
+        }
+      ],
+      "active_level": 1
+    },
+    "sensitivity": {
+      "x": 0,
+      "y": 0,
+      "separate_axes": false
+    },
+    "polling_rate": "500hz",
+    "lighting": {
+      "effect": "breathing",
+      "effect_speed": 2,
+      "colour_effect": "simultaneously",
+      "logo": {
+        "on": true,
+        "custom_colour": false,
+        "colour": "#0064fa",
+        "palette_index": 1
+      },
+      "bottom": {
+        "on": true,
+        "custom_colour": false,
+        "colour": "#0064fa",
+        "palette_index": 1
+      }
+    }
+  },
+  "buttons": {
+    "standard": {
+      "left": {
+        "action": "left_click"
+      },
+      "right": {
+        "action": "disabled"
+      },
+"##;
+    assert!(text.starts_with(expected_start), "{text}");
+    assert!(text.contains(
+        r#"      "side_1": {
+        "action": "shortcut",
+        "shortcut": "ctrl+c"
+      },
+      "side_2": {
+        "action": "open_application",
+        "command": "steam"
+      },"#
+    ));
+    // And it reads back to the same thing.
+    assert_eq!(ProfileFile::from_json(&text), Ok(file));
+}
+
+#[test]
+fn every_problem_is_reported_with_its_path() {
+    let mut file = ProfileFile::new(
+        None,
+        Settings::from_device(&default_settings()),
+        Buttons::from_device(&bytemuck::Zeroable::zeroed(), |_| None),
+    );
+    file.settings.cpi.levels[2].value = 12345;
+    file.settings.cpi.active_level = 6;
+    file.settings.sensitivity.y = 9;
+    file.settings.polling_rate = "2000hz".into();
+    file.settings.lighting.logo.colour = "blue".into();
+    file.buttons.standard.top = ButtonAction::named("teleport");
+    file.buttons.easyshift.side_3 = ButtonAction::named("shortcut");
+    file.buttons.standard.left.command = Some("kate".into());
+    let errors = file.to_device().unwrap_err();
+    for expected in [
+        "settings.cpi.levels[3].value: 12345",
+        "settings.cpi.active_level: 6",
+        "settings.sensitivity.y: 9",
+        "settings.polling_rate: \"2000hz\"",
+        "settings.lighting.logo.colour: \"blue\"",
+        "buttons.standard.top.action: unknown action \"teleport\"",
+        "buttons.easyshift.side_3.shortcut: a shortcut action needs one",
+        "buttons.standard.left.command: only the open_application action",
+    ] {
+        assert!(
+            errors.iter().any(|e| e.starts_with(expected)),
+            "missing {expected:?} in {errors:#?}"
+        );
+    }
+    assert_eq!(errors.len(), 8, "{errors:#?}");
+}
+
+#[test]
+fn effect_speed_only_matters_for_animated_effects() {
+    let mut s = Settings::from_device(&default_settings());
+    s.lighting.effect = "fully_lit".into();
+    s.lighting.effect_speed = 0;
+    assert!(s.to_device().is_ok());
+    s.lighting.effect = "breathing".into();
+    assert!(s.to_device().is_err());
+}
+
+#[test]
+fn other_files_get_a_clear_message() {
+    assert!(
+        ProfileFile::from_json("{")
+            .unwrap_err()
+            .contains("not valid JSON")
+    );
+    assert!(
+        ProfileFile::from_json(r#"{"version": 1}"#)
+            .unwrap_err()
+            .contains("not a NewNyth profile file")
+    );
+    assert!(
+        ProfileFile::from_json(r#"{"format": "newnyth-profile", "version": 2}"#)
+            .unwrap_err()
+            .contains("newer than this program reads")
+    );
+    let file = ProfileFile::new(
+        None,
+        Settings::from_device(&default_settings()),
+        Buttons::from_device(&bytemuck::Zeroable::zeroed(), |_| None),
+    );
+    let typo = file.to_json().replace("\"wheel_up\"", "\"wheel_upp\"");
+    assert!(
+        ProfileFile::from_json(&typo)
+            .unwrap_err()
+            .contains("wheel_upp")
+    );
+}
+
+#[test]
+fn button_names_match_the_mouse_order() {
+    for (i, name) in BUTTON_NAMES.iter().enumerate() {
+        let label = roccat_nyth_hid::display::BUTTON_NAMES[i];
+        assert_eq!(*name, label.to_ascii_lowercase().replace(' ', "_"));
+    }
+}
