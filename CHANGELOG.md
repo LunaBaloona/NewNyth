@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is listed field by field, and `--dry-run` shows the list without
   writing.
 - Profile files: save a whole profile (settings, both button layers,
-  commands and name) to a readable JSON file and load it back into any
+  commands, name and auto-switch applications) to a readable JSON file and load it back into any
   slot, from the new "Profile file" card on the GUI's Advanced tab or
   with `nythctl export` and `nythctl import`. An import first lists
   every change for confirmation, and changes nothing if a value in the

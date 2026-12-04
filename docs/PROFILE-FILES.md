@@ -28,11 +28,18 @@ it is in, and nothing changes on the mouse.
 - Both **button layers**: the standard buttons and the EasyShift layer.
 - For buttons that open an application, the **command** the daemon runs.
 - The profile's **name**, when one is set.
+- The **auto-switch applications**: the windows that make NewNyth
+  switch to this profile.
 
 Not included: the keystrokes of macros (a `macro` button keeps its
-action, but the macro itself stays on the mouse), auto-switch
-application lists, and mouse-wide settings such as the lift-off
-distance.
+action, but the macro itself stays on the mouse), and settings shared
+by all profiles, such as the lift-off distance and whether
+auto-switching is turned on.
+
+Importing a file sets the profile's auto-switch applications to the
+file's list. An application can switch to one profile only, so if
+another profile lists one of them, it moves to this profile; the
+confirmation names each one that moves.
 
 ## Example
 
@@ -71,7 +78,8 @@ distance.
       "...": "every button is listed; see below"
     },
     "easyshift": { "...": "the same 20 buttons" }
-  }
+  },
+  "auto_switch_apps": ["steam", "org.kde.krita"]
 }
 ```
 
@@ -90,6 +98,7 @@ entries. To make a file by hand, export a profile and edit that.
 | `name` | Optional. The profile's display name. Importing a file without a name keeps the slot's current name. |
 | `settings` | See below. |
 | `buttons` | See below. |
+| `auto_switch_apps` | Optional. The application names (window classes) that switch to this profile, at most 10, each once. `[]` clears the list; a file without the field keeps the profile's current list. |
 
 ### `settings`
 

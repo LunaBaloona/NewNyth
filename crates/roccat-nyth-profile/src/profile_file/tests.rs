@@ -503,7 +503,7 @@ fn a_checked_import_compares_in_normal_spelling() {
         data: None,
     };
     let device = typed.to_device().unwrap();
-    let view = device.to_file(Some("Work".into()));
+    let view = device.to_file(&base);
     // Only the shortcut is a real change; spelling and the kept name are not.
     assert_eq!(
         changes(&base, &view),
@@ -512,4 +512,88 @@ fn a_checked_import_compares_in_normal_spelling() {
             "buttons.standard.side_1.shortcut: none -> \"ctrl+c\"".to_string(),
         ]
     );
+}
+
+#[test]
+fn auto_switch_apps_are_checked_and_trimmed() {
+    let base = ProfileFile::new(
+        None,
+        Settings::from_device(&default_settings()),
+        Buttons::from_device(&bytemuck::Zeroable::zeroed(), |_| None),
+    );
+    let ok = base
+        .clone()
+        .with_auto_switch(&[" steam ".into(), "kate".into()]);
+    assert_eq!(
+        ok.to_device().unwrap().auto_switch_apps,
+        Some(vec!["steam".to_string(), "kate".to_string()])
+    );
+    // No list in the file means "leave the slot's list alone".
+    assert_eq!(base.to_device().unwrap().auto_switch_apps, None);
+
+    let mut apps: Vec<String> = vec!["Kate".into(), " ".into(), "kate".into()];
+    apps.extend((0..9).map(|i| format!("app{i}")));
+    let problems = base.with_auto_switch(&apps).to_device().unwrap_err();
+    assert_eq!(
+        problems,
+        vec![
+            "auto_switch_apps[2]: empty application name".to_string(),
+            "auto_switch_apps[3]: \"kate\" is listed twice".to_string(),
+            "auto_switch_apps: 12 applications, but a profile holds at most 10".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn auto_switch_lists_round_trip_and_compare_as_a_whole() {
+    let base = ProfileFile::new(
+        Some("Work".into()),
+        Settings::from_device(&default_settings()),
+        Buttons::from_device(&bytemuck::Zeroable::zeroed(), |_| None),
+    )
+    .with_auto_switch(&["steam".into(), "kate".into()]);
+    let text = base.to_json();
+    assert!(text.contains("\"auto_switch_apps\": [\n    \"steam\",\n    \"kate\"\n  ]"));
+    assert_eq!(ProfileFile::from_json(&text).unwrap(), base);
+
+    let restored = base.clone().with_auto_switch(&["steam".into()]);
+    assert_eq!(
+        changes(&base, &restored.to_device().unwrap().to_file(&base)),
+        vec!["auto_switch_apps: [\"steam\",\"kate\"] -> [\"steam\"]".to_string()]
+    );
+    // A file without a list keeps the slot's: no change.
+    let mut older = base.clone();
+    older.auto_switch_apps = None;
+    assert!(changes(&base, &older.to_device().unwrap().to_file(&base)).is_empty());
+}
+
+#[test]
+fn importing_auto_switch_apps_replaces_the_slot_and_moves_owned_apps() {
+    use crate::config::AutoSwitchConfig;
+    let mut config = AutoSwitchConfig::default();
+    *config.apps_for_profile_mut(1) = vec!["Steam".into(), "kate".into()];
+    *config.apps_for_profile_mut(3) = vec!["test-app".into(), "firefox".into()];
+
+    // Restoring slot 4 to its backed-up list drops the test application.
+    let apps = vec!["firefox".to_string(), "steam".to_string()];
+    assert_eq!(
+        auto_switch_moves(&config, 3, &apps),
+        vec![("steam".to_string(), 1)]
+    );
+    assert!(apply_auto_switch(&mut config, 3, &apps));
+    assert_eq!(config.apps_for_profile(3), apps.as_slice());
+    assert_eq!(
+        config.apps_for_profile(1),
+        ["kate".to_string()],
+        "an application switches to one profile only"
+    );
+    assert!(
+        !apply_auto_switch(&mut config, 3, &apps),
+        "nothing left to change"
+    );
+
+    // An empty list clears the slot, and leaves no empty entry behind.
+    assert!(apply_auto_switch(&mut config, 3, &[]));
+    assert!(!config.profiles.contains_key("3"));
+    assert!(!apply_auto_switch(&mut config, 4, &[]));
 }

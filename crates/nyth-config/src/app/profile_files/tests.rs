@@ -70,6 +70,49 @@ fn an_edited_file_lists_exactly_its_changes() {
 }
 
 #[test]
+fn auto_switch_lists_are_restored_and_moves_named() {
+    let mut app = app();
+    *app.state.autoswitch.apps_for_profile_mut(1) = vec!["steam".into()];
+    *app.state.autoswitch.apps_for_profile_mut(3) = vec!["firefox".into()];
+    let backup = exported(&app, 3);
+    assert!(backup.contains("\"auto_switch_apps\""));
+
+    // A test application added after the backup is listed for removal.
+    app.state
+        .autoswitch
+        .apps_for_profile_mut(3)
+        .push("test-app".into());
+    match app.plan_import(3, &backup) {
+        ImportPlan::Write { changes, .. } => assert_eq!(
+            changes,
+            vec!["Auto-switch applications: firefox, test-app → firefox".to_string()]
+        ),
+        other => panic!("expected a write, got {other:?}"),
+    }
+
+    // An application another profile switches to is named as moving.
+    let mut doc = ProfileFile::from_json(&backup).unwrap();
+    doc.auto_switch_apps = Some(vec!["firefox".into(), "steam".into()]);
+    match app.plan_import(3, &doc.to_json()) {
+        ImportPlan::Write { changes, .. } => assert_eq!(
+            changes,
+            vec![
+                "Auto-switch applications: firefox, test-app → firefox, steam".to_string(),
+                "Auto-switch: steam moves here from profile 2".to_string(),
+            ]
+        ),
+        other => panic!("expected a write, got {other:?}"),
+    }
+
+    // A file from before the list existed leaves it alone.
+    doc.auto_switch_apps = None;
+    assert!(matches!(
+        app.plan_import(3, &doc.to_json()),
+        ImportPlan::NoChanges
+    ));
+}
+
+#[test]
 fn bad_files_are_refused_with_every_problem() {
     let app = app();
     let ImportPlan::Problems(p) = app.plan_import(1, "not json") else {
@@ -226,6 +269,14 @@ fn changes_read_in_plain_words() {
     assert_eq!(
         c("name", Some("\"Work\""), Some("\"Gaming\"")),
         "Profile name: Work → Gaming"
+    );
+    assert_eq!(
+        c(
+            "auto_switch_apps",
+            Some("[\"steam\",\"test-app\"]"),
+            Some("[]")
+        ),
+        "Auto-switch applications: steam, test-app → (none)"
     );
     // Anything unforeseen still reads, by its path.
     assert_eq!(c("odd.path", Some("1"), Some("2")), "odd.path: 1 → 2");

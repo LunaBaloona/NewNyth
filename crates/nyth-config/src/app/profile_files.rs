@@ -50,19 +50,23 @@ pub(super) enum ImportPlan {
 
 impl NythConfigApp {
     /// What slot `index` holds, as a file: the values last read from or
-    /// written to the mouse (not unsaved edits), its commands and name.
+    /// written to the mouse (not unsaved edits), its commands, name and
+    /// auto-switch applications.
     pub(super) fn profile_as_file(&self, index: u8) -> Option<ProfileFile> {
         let p = self.state.profiles.get(index as usize)?.as_ref()?;
-        Some(ProfileFile::new(
-            self.state.profile_names.get(index).map(str::to_string),
-            Settings::from_device(&p.settings),
-            Buttons::from_device(&p.buttons, |button| {
-                self.state
-                    .openers
-                    .get(index, button as u8)
-                    .map(str::to_string)
-            }),
-        ))
+        Some(
+            ProfileFile::new(
+                self.state.profile_names.get(index).map(str::to_string),
+                Settings::from_device(&p.settings),
+                Buttons::from_device(&p.buttons, |button| {
+                    self.state
+                        .openers
+                        .get(index, button as u8)
+                        .map(str::to_string)
+                }),
+            )
+            .with_auto_switch(self.state.autoswitch.apps_for_profile(index)),
+        )
     }
 
     /// Check `text` as a profile file for slot `index` and list what
@@ -82,11 +86,20 @@ impl NythConfigApp {
                 index + 1
             )]);
         };
-        let changes: Vec<String> =
-            profile_file::change_list(&current, &profile.to_file(current.name.clone()))
+        let mut changes: Vec<String> =
+            profile_file::change_list(&current, &profile.to_file(&current))
                 .iter()
                 .map(describe_change)
                 .collect();
+        if let Some(apps) = &profile.auto_switch_apps {
+            changes.extend(
+                profile_file::auto_switch_moves(&self.state.autoswitch, index, apps)
+                    .into_iter()
+                    .map(|(app, from)| {
+                        format!("Auto-switch: {app} moves here from profile {}", from + 1)
+                    }),
+            );
+        }
         if changes.is_empty() {
             ImportPlan::NoChanges
         } else {
@@ -203,6 +216,7 @@ impl NythConfigApp {
         self.settings_dirty = true;
         self.buttons_dirty = true;
         let names_before = self.state.profile_names.get(index).map(str::to_string);
+        let mut pc_changed = false;
         roccat_nyth_profile::profile_file::apply_pc_side(
             &mut self.state.openers,
             &mut self.state.profile_names,
@@ -220,6 +234,27 @@ impl NythConfigApp {
             if let Err(e) = self.state.save_profile_names() {
                 log::warn!("Could not save profile names: {e}");
             }
+            pc_changed = true;
+        }
+        if let Some(apps) = &profile.auto_switch_apps
+            && profile_file::apply_auto_switch(&mut self.state.autoswitch, index, apps)
+        {
+            // Unsaved Auto-switch tab edits stay unsaved (and on screen,
+            // with the file's list applied): only the saved copy gets the
+            // file's list now.
+            let saved = if self.autoswitch_dirty {
+                let mut on_disk = roccat_nyth_profile::config::AutoSwitchConfig::load();
+                profile_file::apply_auto_switch(&mut on_disk, index, apps);
+                on_disk.save()
+            } else {
+                self.state.save_autoswitch()
+            };
+            if let Err(e) = saved {
+                log::warn!("Could not save the auto-switch list: {e}");
+            }
+            pc_changed = true;
+        }
+        if pc_changed {
             self.nudge_daemon(DaemonThen::Quiet);
         }
         self.import_note = Some((index, format!("Profile {} imported from {file}", index + 1)));
@@ -236,8 +271,8 @@ impl NythConfigApp {
         crate::theme::card(ui, "Profile file", |ui| {
             ui.vertical_centered(|ui| {
                 ui.label(format!(
-                    "Save profile {number} (settings, buttons and name) to a file, \
-                     or load a saved profile into it."
+                    "Save profile {number} (settings, buttons, name and auto-switch \
+                     applications) to a file, or load a saved profile into it."
                 ));
                 ui.add_space(6.0);
                 let (export, import) = crate::theme::centered_pair_enabled(
@@ -253,12 +288,12 @@ impl NythConfigApp {
                 if import {
                     self.start_import(&ctx);
                 }
-                if self.settings_dirty || self.buttons_dirty {
+                if self.settings_dirty || self.buttons_dirty || self.autoswitch_dirty {
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new(
-                            "Export saves the profile as it is on the mouse: \
-                             apply unsaved changes first to include them.",
+                            "Export saves the profile as last applied: \
+                             apply or save unsaved changes first to include them.",
                         )
                         .weak(),
                     );
@@ -385,6 +420,7 @@ fn indexed(part: &str) -> (&str, Option<usize>) {
 fn field_label(parts: &[&str]) -> Option<String> {
     let label = match parts {
         ["name"] => "Profile name".to_string(),
+        ["auto_switch_apps"] => "Auto-switch applications".to_string(),
         ["settings", "cpi", level, field] => {
             let (_, n) = indexed(level);
             let n = n?;
@@ -448,6 +484,12 @@ fn value_label(field: &str, value: &Option<String>) -> String {
     let json: serde_json::Value = serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
     match json {
         serde_json::Value::Bool(b) => if b { "Yes" } else { "No" }.into(),
+        serde_json::Value::Array(items) if items.is_empty() => "(none)".into(),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+            .collect::<Vec<_>>()
+            .join(", "),
         serde_json::Value::String(s) => match field {
             "action" => profile_file::ACTIONS
                 .iter()

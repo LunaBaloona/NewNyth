@@ -37,6 +37,11 @@ pub struct ProfileFile {
     pub name: Option<String>,
     pub settings: Settings,
     pub buttons: Buttons,
+    /// The applications (window classes) that make the daemon switch to
+    /// this profile. An export always writes it, an empty list included;
+    /// a file without it leaves the slot's list as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_switch_apps: Option<Vec<String>>,
 }
 
 /// Per-profile hardware settings.
@@ -634,24 +639,32 @@ pub struct DeviceProfile {
     /// Open-application commands by button index (0-39).
     pub commands: Vec<(u8, String)>,
     pub name: Option<String>,
+    /// The auto-switch applications, trimmed; `None` keeps the slot's.
+    pub auto_switch_apps: Option<Vec<String>>,
 }
 
 impl DeviceProfile {
     /// The profile as a file again, every value in its normal spelling
     /// ("1000 Hz" becomes "1000hz", "Ctrl+C" becomes "ctrl+c"), for
-    /// comparing with what a slot holds. Without a name of its own it
-    /// keeps `current_name`, as an import does.
-    pub fn to_file(&self, current_name: Option<String>) -> ProfileFile {
-        ProfileFile::new(
-            self.name.clone().or(current_name),
-            Settings::from_device(&self.settings),
-            Buttons::from_device(&self.buttons, |i| {
-                self.commands
-                    .iter()
-                    .find(|(b, _)| usize::from(*b) == i)
-                    .map(|(_, c)| c.clone())
-            }),
-        )
+    /// comparing with what a slot holds (`current`). Without a name or an
+    /// auto-switch list of its own it keeps the slot's, as an import does.
+    pub fn to_file(&self, current: &ProfileFile) -> ProfileFile {
+        ProfileFile {
+            auto_switch_apps: self
+                .auto_switch_apps
+                .clone()
+                .or_else(|| current.auto_switch_apps.clone()),
+            ..ProfileFile::new(
+                self.name.clone().or_else(|| current.name.clone()),
+                Settings::from_device(&self.settings),
+                Buttons::from_device(&self.buttons, |i| {
+                    self.commands
+                        .iter()
+                        .find(|(b, _)| usize::from(*b) == i)
+                        .map(|(_, c)| c.clone())
+                }),
+            )
+        }
     }
 }
 
@@ -664,7 +677,14 @@ impl ProfileFile {
             name,
             settings,
             buttons,
+            auto_switch_apps: None,
         }
+    }
+
+    /// The same file with the slot's auto-switch applications.
+    pub fn with_auto_switch(mut self, apps: &[String]) -> Self {
+        self.auto_switch_apps = Some(apps.to_vec());
+        self
     }
 
     /// Parse a file. Syntax errors, unknown fields and a wrong format or
@@ -704,8 +724,12 @@ impl ProfileFile {
     pub fn to_device(&self) -> Result<DeviceProfile, Vec<String>> {
         let settings = self.settings.to_device();
         let buttons = self.buttons.to_device();
-        match (settings, buttons) {
-            (Ok(settings), Ok((buttons, commands))) => Ok(DeviceProfile {
+        let apps = match &self.auto_switch_apps {
+            Some(apps) => check_apps(apps).map(Some),
+            None => Ok(None),
+        };
+        match (settings, buttons, apps) {
+            (Ok(settings), Ok((buttons, commands)), Ok(auto_switch_apps)) => Ok(DeviceProfile {
                 settings,
                 buttons,
                 commands,
@@ -715,14 +739,53 @@ impl ProfileFile {
                     .map(str::trim)
                     .filter(|n| !n.is_empty())
                     .map(str::to_string),
+                auto_switch_apps,
             }),
-            (s, b) => Err(s
+            (s, b, a) => Err(s
                 .err()
                 .unwrap_or_default()
                 .into_iter()
                 .chain(b.err().unwrap_or_default())
+                .chain(a.err().unwrap_or_default())
                 .collect()),
         }
+    }
+}
+
+/// Check an auto-switch list: no blank entries, no application twice
+/// (letter case aside, as the daemon matches), and no more than a
+/// profile can hold. Returns the entries trimmed.
+fn check_apps(apps: &[String]) -> Result<Vec<String>, Vec<String>> {
+    let max = crate::config::MAX_APPS_PER_PROFILE;
+    let mut problems = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (i, app) in apps.iter().enumerate() {
+        let app = app.trim();
+        if app.is_empty() {
+            problems.push(format!(
+                "auto_switch_apps[{}]: empty application name",
+                i + 1
+            ));
+        } else if !seen.insert(app.to_lowercase()) {
+            problems.push(format!(
+                "auto_switch_apps[{}]: \"{app}\" is listed twice",
+                i + 1
+            ));
+        } else {
+            out.push(app.to_string());
+        }
+    }
+    if apps.len() > max {
+        problems.push(format!(
+            "auto_switch_apps: {} applications, but a profile holds at most {max}",
+            apps.len()
+        ));
+    }
+    if problems.is_empty() {
+        Ok(out)
+    } else {
+        Err(problems)
     }
 }
 
@@ -803,7 +866,46 @@ pub fn apply_pc_side(
     before != after
 }
 
-/// Every leaf of a JSON value as `path: value`, for listing changes.
+/// Make `apps` slot `index`'s auto-switch list. An application switches
+/// to one profile only, so any of them listed under another slot are
+/// taken from it ([`auto_switch_moves`] names those beforehand).
+/// Returns whether anything changed.
+pub fn apply_auto_switch(
+    config: &mut crate::config::AutoSwitchConfig,
+    index: u8,
+    apps: &[String],
+) -> bool {
+    let before = config.profiles.clone();
+    let wanted: std::collections::HashSet<String> = apps.iter().map(|a| a.to_lowercase()).collect();
+    for list in config.profiles.values_mut() {
+        list.retain(|a| !wanted.contains(&a.to_lowercase()));
+    }
+    *config.apps_for_profile_mut(index) = apps.to_vec();
+    config.profiles.retain(|_, list| !list.is_empty());
+    let tidy = |m: &std::collections::HashMap<String, Vec<String>>| {
+        m.iter()
+            .filter(|(_, l)| !l.is_empty())
+            .map(|(k, l)| (k.clone(), l.clone()))
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    tidy(&before) != tidy(&config.profiles)
+}
+
+/// The applications in `apps` that another slot lists now, with that
+/// slot (0-4): importing takes them from it.
+pub fn auto_switch_moves(
+    config: &crate::config::AutoSwitchConfig,
+    index: u8,
+    apps: &[String],
+) -> Vec<(String, u8)> {
+    apps.iter()
+        .filter_map(|app| config.app_owner_other(app, index).map(|o| (app.clone(), o)))
+        .collect()
+}
+
+/// Every leaf of a JSON value as `path: value`, for listing changes. A
+/// list of strings (the auto-switch applications) is one leaf, compared
+/// as a whole.
 fn leaves(value: &serde_json::Value, path: String, out: &mut Vec<(String, String)>) {
     match value {
         serde_json::Value::Object(map) => {
@@ -815,6 +917,9 @@ fn leaves(value: &serde_json::Value, path: String, out: &mut Vec<(String, String
                 };
                 leaves(v, p, out);
             }
+        }
+        serde_json::Value::Array(items) if items.iter().all(|v| v.is_string()) => {
+            out.push((path, value.to_string()));
         }
         serde_json::Value::Array(items) => {
             for (i, v) in items.iter().enumerate() {

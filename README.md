@@ -289,7 +289,7 @@ Saving and restoring whole profiles (also on the GUI's Advanced tab,
 under **Profile file**):
 
 ```bash
-nythctl export -p 2 gaming.json        # settings, buttons, name
+nythctl export -p 2 gaming.json        # settings, buttons, name, apps
 nythctl import -p 4 gaming.json --dry-run
 nythctl import -p 4 gaming.json        # checks the whole file first
 ```

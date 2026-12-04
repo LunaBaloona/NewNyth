@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use roccat_nyth_hid::display;
 use roccat_nyth_hid::protocol::*;
 use roccat_nyth_profile::NythDevice;
-use roccat_nyth_profile::config::{OpenersConfig, ProfileNames};
+use roccat_nyth_profile::config::{AutoSwitchConfig, OpenersConfig, ProfileNames};
 use roccat_nyth_profile::profile_file::{
     self, ACTIONS, BUTTON_NAMES, ButtonAction, Buttons, ProfileFile, Settings,
 };
@@ -841,11 +841,14 @@ fn cmd_export(profile: Option<u8>, file: Option<String>, force: bool) -> CmdResu
     let index = resolve_profile(&nyth, profile)?;
     let openers = OpenersConfig::load();
     let names = ProfileNames::load();
-    let doc = nyth.export_profile(
-        index,
-        opener(&openers, index),
-        names.get(index).map(str::to_string),
-    )?;
+    let autoswitch = AutoSwitchConfig::load();
+    let doc = nyth
+        .export_profile(
+            index,
+            opener(&openers, index),
+            names.get(index).map(str::to_string),
+        )?
+        .with_auto_switch(autoswitch.apps_for_profile(index));
     let text = doc.to_json();
     match file.as_deref() {
         None | Some("-") => {
@@ -877,19 +880,35 @@ fn cmd_import(number: u8, file: &str, dry_run: bool) -> CmdResult {
     let nyth = open_device()?;
     let mut openers = OpenersConfig::load();
     let mut names = ProfileNames::load();
-    let current = nyth.export_profile(
-        index,
-        opener(&openers, index),
-        names.get(index).map(str::to_string),
-    )?;
+    let mut autoswitch = AutoSwitchConfig::load();
+    let current = nyth
+        .export_profile(
+            index,
+            opener(&openers, index),
+            names.get(index).map(str::to_string),
+        )?
+        .with_auto_switch(autoswitch.apps_for_profile(index));
     // Compare normalised values, so only real changes are listed.
-    let incoming = device.to_file(current.name.clone());
-    let lines = profile_file::changes(&current, &incoming);
+    let incoming = device.to_file(&current);
+    let mut lines = profile_file::changes(&current, &incoming);
+    if let Some(apps) = &device.auto_switch_apps {
+        lines.extend(
+            profile_file::auto_switch_moves(&autoswitch, index, apps)
+                .into_iter()
+                .map(|(app, from)| {
+                    format!(
+                        "auto_switch_apps: \"{app}\" is taken from profile {}",
+                        from + 1
+                    )
+                }),
+        );
+    }
     if report_changes(number, &lines, dry_run).is_none() || dry_run {
         return Ok(());
     }
 
     nyth.write_profile(index, Some(device.settings), Some(device.buttons))?;
+    let mut pc_changed = false;
     if profile_file::apply_pc_side(
         &mut openers,
         &mut names,
@@ -899,6 +918,15 @@ fn cmd_import(number: u8, file: &str, dry_run: bool) -> CmdResult {
     ) {
         openers.save()?;
         names.save()?;
+        pc_changed = true;
+    }
+    if let Some(apps) = &device.auto_switch_apps
+        && profile_file::apply_auto_switch(&mut autoswitch, index, apps)
+    {
+        autoswitch.save()?;
+        pc_changed = true;
+    }
+    if pc_changed {
         nudge_daemon();
     }
     println!("Done.");
