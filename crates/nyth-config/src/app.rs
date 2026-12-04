@@ -205,7 +205,7 @@ impl NythConfigApp {
         let wake_ctx = cc.egui_ctx.clone();
         let mut worker = Worker::spawn(
             roccat_nyth_profile::NythDevice::open_first,
-            crate::state::notify_daemon_profile_changed,
+            roccat_nyth_profile::daemon_client::notify_profile_changed,
             move || wake_ctx.request_repaint(),
         );
         worker.submit(Job::Load, Then::Loaded { initial: true });
