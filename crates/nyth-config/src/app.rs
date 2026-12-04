@@ -7,11 +7,12 @@ use roccat_nyth_hid::protocol::*;
 
 use crate::daemon::{Call, DaemonLink, Reply};
 use crate::device::{Job, Outcome, TcuOp, Worker};
-use crate::state::{ASSIGNABLE_BUTTON_TYPES, DeviceState, HID_KEYS, hid_key_name};
+use crate::state::{ASSIGNABLE_BUTTON_TYPES, DeviceState, hid_key_name};
 
 mod advanced;
 mod autoswitch;
 mod buttons;
+mod config_backup;
 mod guards;
 mod lighting;
 mod settings;
@@ -126,6 +127,10 @@ enum Then {
     TcuAbandoned,
     DcuSet,
     DcuReverted,
+    /// A config backup was written to the mouse (`file` names it).
+    Restored {
+        file: String,
+    },
 }
 
 /// Tag on each daemon call: what the window does with the reply.
@@ -175,6 +180,11 @@ pub struct NythConfigApp {
     capturing_for: Option<(u8, usize)>,
     /// Open TCU surface-calibration wizard (Advanced tab).
     tcu_wizard: Option<TcuWizard>,
+    /// A file dialogue (config export/import) is open on its helper
+    /// thread; its result arrives here.
+    file_dialog: Option<std::sync::mpsc::Receiver<config_backup::FilePick>>,
+    /// Import waiting for confirmation (Advanced tab, Config Backup card).
+    import_prompt: Option<config_backup::ImportPrompt>,
     /// Open DCU keep-or-revert dialogue (Advanced tab).
     dcu_keep: Option<DcuKeep>,
     /// Profile clicked in the bar while edits are pending: held here
@@ -247,6 +257,8 @@ impl NythConfigApp {
             capturing_for: None,
             tcu_wizard: None,
             dcu_keep: None,
+            file_dialog: None,
+            import_prompt: None,
             switch_prompt: None,
             close_prompt: false,
             quitting: false,
@@ -506,6 +518,33 @@ impl NythConfigApp {
                 }
             }
 
+            (Then::Restored { file }, Outcome::Restored { result, snapshot }) => {
+                // The PC-side files were saved before the job: reloading
+                // them with the mouse's contents shows the restored setup.
+                self.state = match snapshot {
+                    Ok(snapshot) => DeviceState::from_snapshot(snapshot),
+                    Err(e) => DeviceState::not_found(e),
+                };
+                self.load_pending_from_profile();
+                self.profile_name_buf = std::array::from_fn(|i| {
+                    self.state
+                        .profile_names
+                        .get(i as u8)
+                        .unwrap_or_default()
+                        .to_string()
+                });
+                match result {
+                    Ok(()) => self.set_status(format!("Config restored from {file}"), ctx),
+                    Err(e) => self.set_status(
+                        format!(
+                            "Restore stopped: {e}. Some profiles may not be restored; \
+                             import the backup again."
+                        ),
+                        ctx,
+                    ),
+                }
+            }
+
             (Then::Poll, Outcome::ActiveProfile(result)) => match result {
                 Ok(profile) => self.on_polled_profile(profile),
                 Err(e) => log::debug!("Active-profile poll failed: {e}"),
@@ -655,6 +694,7 @@ impl NythConfigApp {
 
         // Results from the device thread first, so this frame shows them.
         self.drain_outcomes(&ctx);
+        self.poll_file_dialog(&ctx);
 
         // Unsaved-edit guard for the window close button: eframe would quit
         // without asking, so cancel the close while edits are pending and
@@ -865,7 +905,7 @@ impl NythConfigApp {
                     self.autoswitch_dirty = true;
                     self.set_status(
                         format!(
-                            "Captured: {} → MP {} slot {}",
+                            "Captured {} for Mouse Profile {}, slot {}",
                             app_class,
                             profile_idx + 1,
                             slot_idx + 1
@@ -877,7 +917,11 @@ impl NythConfigApp {
                     apps.push(app_class.clone());
                     self.autoswitch_dirty = true;
                     self.set_status(
-                        format!("Captured: {} → MP {}", app_class, profile_idx + 1),
+                        format!(
+                            "Captured {} for Mouse Profile {}",
+                            app_class,
+                            profile_idx + 1
+                        ),
                         &ctx,
                     );
                 } else {
@@ -945,6 +989,7 @@ impl NythConfigApp {
         // when closed.
         self.ui_tcu_wizard(&ctx);
         self.ui_dcu_keep(&ctx);
+        self.ui_import_prompt(&ctx);
         self.ui_switch_confirm(&ctx);
         self.ui_close_confirm(&ctx);
     }

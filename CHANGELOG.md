@@ -23,6 +23,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signals they cause, and run in CI against the simulated mouse. The
   daemon behaves as before.
 
+- `nythctl` can now change the mouse, not just read it:
+  `settings set` changes CPI levels, sensitivity, polling rate and
+  lighting; `buttons set` changes what a button does (shortcuts by
+  name, such as `ctrl+c`, and open-application commands). Each change
+  is listed field by field, and `--dry-run` shows the list without
+  writing.
+- Config backups: save the whole setup (all five profiles with their
+  names, launch commands and auto-switch applications, plus the
+  auto-switch and notification settings) to one readable JSON file and
+  restore it, from the new "Config Backup" card on the GUI's Advanced
+  tab or with `nythctl backup` and `nythctl restore`. A restore first
+  lists every change for confirmation, and changes nothing if a value
+  in the file is wrong. See `docs/CONFIG-BACKUP.md`.
+- Profile files: copy a single profile (settings, both button layers,
+  commands, name and auto-switch applications) to a file and into any
+  slot with `nythctl export` and `nythctl import`. See
+  `docs/PROFILE-FILES.md`. Both formats are covered by the stability
+  promise.
+- `--json` output for `nythctl status`, `profile get`, `settings`,
+  `buttons`, `firmware` and `detect`, for scripts.
+
 ### Changed
 
 - The configuration window no longer freezes while it talks to the mouse.

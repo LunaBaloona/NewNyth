@@ -45,6 +45,7 @@ pub mod device;
 pub mod display;
 pub mod error;
 pub mod hidraw;
+pub mod keys;
 pub mod protocol;
 pub mod transport;
 

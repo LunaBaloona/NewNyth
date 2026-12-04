@@ -416,11 +416,11 @@ impl NythConfigApp {
                         .selected_text(current_key_name)
                         .width(180.0)
                         .show_ui(ui, |ui| {
-                            for &(hid_val, hid_name) in HID_KEYS {
-                                if ui.selectable_label(btn.key == hid_val, hid_name).clicked()
-                                    && btn.key != hid_val
+                            for k in roccat_nyth_hid::keys::KEYS {
+                                if ui.selectable_label(btn.key == k.id, k.label).clicked()
+                                    && btn.key != k.id
                                 {
-                                    btn.key = hid_val;
+                                    btn.key = k.id;
                                     self.buttons_dirty = true;
                                 }
                             }

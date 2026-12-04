@@ -1,6 +1,6 @@
 //! The Advanced tab: separate-axis sensitivity, polling rate, tracking
-//! control unit and lift-off distance, plus the lift-off keep-or-revert
-//! dialogue.
+//! control unit and lift-off distance, the Config Backup card (see
+//! `config_backup`), plus the lift-off keep-or-revert dialogue.
 
 use super::*;
 
@@ -76,6 +76,9 @@ impl NythConfigApp {
             .weak(),
         );
         self.pending_settings = Some(lent);
+
+        ui.add_space(12.0);
+        self.card_config_backup(ui);
     }
 
     /// Split-axis sensitivity card (Advanced tab, per-profile).

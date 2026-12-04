@@ -71,6 +71,49 @@ fn shared(mock: &Arc<MockNyth>) -> roccat_nyth_profile::Result<NythDevice<Shared
 // ── Jobs ────────────────────────────────────────────────────────────
 
 #[test]
+fn restore_all_writes_every_profile_and_reads_back() {
+    let mock = Arc::new(MockNyth::new());
+    let notices = Cell::new(Vec::new());
+    let Outcome::Loaded(Ok(before)) = run(&mock, Job::Load, &notices) else {
+        panic!("load failed");
+    };
+    let profiles: Vec<_> = before
+        .profiles
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let p = p.as_ref().unwrap();
+            let mut s = p.settings;
+            s.set_cpi_level(0, 1000 + 200 * i as u16);
+            (s, p.buttons)
+        })
+        .collect();
+    let Outcome::Restored { result, snapshot } = run(&mock, Job::RestoreAll(profiles), &notices)
+    else {
+        panic!("wrong outcome");
+    };
+    result.unwrap();
+    let after = snapshot.unwrap();
+    for (i, p) in after.profiles.iter().enumerate() {
+        assert_eq!(
+            p.as_ref().unwrap().settings.cpi_level(0),
+            1000 + 200 * i as u16
+        );
+    }
+    assert_eq!(after.active_profile, before.active_profile);
+}
+
+#[test]
+fn restore_all_without_a_mouse_reports_both_failures() {
+    let Outcome::Restored { result, snapshot } =
+        run_job(no_device(), Job::RestoreAll(Vec::new()), &|_| {})
+    else {
+        panic!("wrong outcome");
+    };
+    assert!(result.is_err() && snapshot.is_err());
+}
+
+#[test]
 fn load_reads_the_whole_mouse() {
     let mock = MockNyth::new();
     mock.set_active_profile(3);

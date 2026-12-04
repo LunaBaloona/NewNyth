@@ -327,3 +327,46 @@ fn preview_tabs() {
         eprintln!("wrote {}", path.display());
     }
 }
+
+/// Render the import confirmation dialogue: a backup with a few
+/// changes, and one with mistakes.
+#[test]
+#[ignore = "writes PNGs; run with NEWNYTH_PREVIEW_DIR set"]
+fn preview_import_dialogue() {
+    let Some(dir) = out_dir() else {
+        eprintln!("NEWNYTH_PREVIEW_DIR not set, nothing written");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut backup = sample_app(Section::Advanced).current_backup().unwrap();
+    let base = backup.to_json();
+    backup.profiles[1].settings.cpi.levels[0].value = 1200;
+    backup.profiles[3].auto_switch_apps.clear();
+    backup.auto_switch.enabled = !backup.auto_switch.enabled;
+    let changed = backup
+        .to_json()
+        .replacen("\"500hz\"", "\"1000hz\"", 1)
+        .replacen("\"action\": \"disabled\"", "\"action\": \"volume_up\"", 1);
+    let broken = base.replacen("\"500hz\"", "\"2000hz\"", 1).replacen(
+        "\"action\": \"disabled\"",
+        "\"action\": \"teleport\"",
+        1,
+    );
+    for (label, text) in [("changes", changed), ("problems", broken)] {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut app = sample_app(Section::Advanced);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(config_backup::FilePick::Opened(Ok((
+            PathBuf::from("NewNyth_Config_Backup_2026-12-04_1.0.0-a25cd80.json"),
+            text,
+        ))))
+        .unwrap();
+        app.file_dialog = Some(rx);
+        // Windows fade in; render long enough for that to finish.
+        let img = render(&ctx, 1200.0, 820.0, 1.6, 40, |ui| app.draw(ui));
+        let path = dir.join(format!("import-{label}.png"));
+        img.save(&path).unwrap();
+        eprintln!("wrote {}", path.display());
+    }
+}

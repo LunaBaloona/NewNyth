@@ -26,7 +26,7 @@ Note that because I started this for my own use, it's built for use on KDE and W
 - **Profile auto-switch:** Automatically switches the mouse profile when you focus different application windows (in KDE Plasma, on Wayland)
 - **Mini switcher** (`newnyth-mini`): a small floating window with quick profile switch buttons. Useful if you don't have KDE or Wayland, or just want to manually switch profiles.
 - **Background daemon** (`nythd`): Reads hardware events, handles media keys, launches applications from button presses, emits D-Bus signals.
-- **CLI tool** (`nythctl`): device status, profile switching and driver-mode control for scripts and automations. Writing settings (CPI, lighting, buttons) is GUI-only for now.
+- **CLI tool** (`nythctl`): device status, profile switching, settings and button changes, whole-setup backup and restore, single-profile export/import to readable JSON files, and `--json` output for scripts and automations.
 - **Systemd user service**: Starts automatically on login
 
 ## Supported hardware:
@@ -48,7 +48,7 @@ Note that because I started this for my own use, it's built for use on KDE and W
 ![NewNyth button mapping panel](docs/screenshots/NewNyth_Mapping_v4.png)
 
 
-**Advanced panel** - Independent X/Y sensitivity, polling rate, lift-off detection and lift-off distance.
+**Advanced panel** - Independent X/Y sensitivity, polling rate, lift-off detection and lift-off distance, plus saving a profile to a file and loading one back.
 
 ![NewNyth advanced panel](docs/screenshots/NewNyth_Advanced_v4.png)
 
@@ -235,7 +235,7 @@ newnyth-mini
 - **Open application** - Launch any command when the button is pressed (now stored in `~/.config/newnyth/openers.json`)
 - Plus 40+ built-in actions: scrolling, media keys, profile cycling, CPI up/down, EasyShift, EasyAim, and more
 
-**Advanced panel** - Independent X/Y sensitivity (with its own enable switch), polling rate (125/250/500/1000 Hz), lift-off detection (Tracking Control Unit) and lift-off distance (Distance Control Unit). Tracking and lift-off distance are mouse-wide: they apply immediately and are shared by all profiles.
+**Advanced panel** - Independent X/Y sensitivity (with its own enable switch), polling rate (125/250/500/1000 Hz), lift-off detection (Tracking Control Unit) and lift-off distance (Distance Control Unit). Tracking and lift-off distance are mouse-wide: they apply immediately and are shared by all profiles. The **Config Backup** card exports your whole setup (all five profiles with their names, launch commands and auto-switch applications, plus the auto-switch and notification settings) to one readable JSON file, and imports it again, listing every change for confirmation first ([docs/CONFIG-BACKUP.md](docs/CONFIG-BACKUP.md)).
 
 **Auto-switch panel** - Yes, just like Swarm used to do on MS Windows. With NewNyth, you can configure up to 10 application bindings per profile. Click "Capture" and then click any application window - its class name is automatically captured. When auto-switch is enabled, the mouse profile changes automatically as you focus different windows. Optional default profile used when no bound app is active, display names for each profile (shown in notifications), and a desktop notifications switch to silence the pop-ups. (Requires KDE Plasma on Wayland: the tracker drives KWin's scripting API, so other compositors and X11 are not supported. Outside KDE use the Mini switcher to change profiles by hand.)
 
@@ -272,6 +272,36 @@ nythctl driver on/off       # Toggle driver-managed mode
 nythctl reset [-y]          # Factory reset
 nythctl --version           # Print version
 ```
+
+Changing settings and buttons (each change is listed field by field;
+add `--dry-run` to see the list without writing anything):
+
+```bash
+nythctl settings set -p 2 --cpi 2=1600 --active-level 2
+nythctl settings set --sensitivity -2 --polling-rate 1000
+nythctl settings set --effect breathing --logo-colour '#ff8800'
+nythctl buttons set side_1 shortcut --shortcut ctrl+c
+nythctl buttons set -p 3 side_2 open_application --command kate
+nythctl buttons set --help   # every action and key name
+```
+
+Backing up and restoring the whole setup (also on the GUI's Advanced
+tab, under **Config Backup**), or copying single profiles:
+
+```bash
+nythctl backup my-setup.json           # all five profiles and settings
+nythctl restore my-setup.json --dry-run
+nythctl restore my-setup.json          # checks the whole file first
+nythctl export -p 2 gaming.json        # one profile
+nythctl import -p 4 gaming.json        # into another slot
+```
+
+Both files are readable JSON, described in
+[docs/CONFIG-BACKUP.md](docs/CONFIG-BACKUP.md) and
+[docs/PROFILE-FILES.md](docs/PROFILE-FILES.md). For scripts, `--json`
+prints `status`, `profile get`, `settings`, `buttons`, `firmware` and
+`detect` as JSON (`settings` and `buttons` use the same layout as the
+profile file).
 
 ### D-Bus interface
 
@@ -403,8 +433,9 @@ a surprise:
   but nothing acts on them yet.
 - **Auto-switch is KDE Plasma (KWin) only**, by design (see the
   Auto-switch panel above). Elsewhere, use the Mini switcher.
-- **`nythctl` is read-and-switch only**: it can show status and switch
-  profiles, not write CPI/lighting/button changes.
+- **Backups and profile files leave macros out.** A button set to
+  `macro` keeps that action on export and import, but the macro's
+  keystrokes stay on the mouse and are not in the file.
 
 If one of these blocks you, say so in the
 [issue tracker](https://github.com/LunaBaloona/NewNyth/issues).
