@@ -5,33 +5,33 @@ Origin: NewNyth
 Label: NewNyth
 Suite: stable
 Codename: stable
-Date: Fri, 27 Nov 2026 19:53:45 UTC
+Date: Fri, 04 Dec 2026 20:00:49 UTC
 Architectures: amd64
 Components: main
 Description: NewNyth Linux driver packages for Debian and Ubuntu
 MD5Sum:
- 74155510a068d006e43d1c55c969aeb8 1431 main/binary-amd64/Packages
- cbf20fb0f9c969ae60e787e2922e8664 860 main/binary-amd64/Packages.gz
+ 6f160fd9529d61d84a1e45f37afc0438 1431 main/binary-amd64/Packages
+ 8045d8732c645156b38869720e94ef4f 858 main/binary-amd64/Packages.gz
  4fc80b19d3dc856d78a857fd19544eba 148 main/binary-amd64/Release
 SHA1:
- 688e7629cde4b1a5fe3cd7cc55340a29bb3009b5 1431 main/binary-amd64/Packages
- d72fba92c69496aada150c2a6999e0fc8d88e316 860 main/binary-amd64/Packages.gz
+ a0bd93f12ce2771681ddea11da062425303d09c2 1431 main/binary-amd64/Packages
+ 33751096c4a1ca3b26a8947cbefc0a098ba30dcd 858 main/binary-amd64/Packages.gz
  216760939082cb4fb12734cca8c8816e9e2f1ab1 148 main/binary-amd64/Release
 SHA256:
- 074694db9b5cee1738a0224d8561ee0ddb71668faee9e5626a37f1df0e79a039 1431 main/binary-amd64/Packages
- 432bdeec38c5ddac1e706bfb1adfcb5cc44a9065ea181b98b4cf0d1c2d45373f 860 main/binary-amd64/Packages.gz
+ 301f19f5aaab11a3b637aa52bac8be78cac50284343c15d6f1bfb118ca043b92 1431 main/binary-amd64/Packages
+ e10a79266d446e04c4dda84e686f8f0c6fca5f5616461be96dc21e6c964291ea 858 main/binary-amd64/Packages.gz
  fd8ef8c5b4bb5c110a5a0daca62e8f5059f54b43afd05334fe7f92fe057c0015 148 main/binary-amd64/Release
 -----BEGIN PGP SIGNATURE-----
 
-iQGzBAEBCgAdFiEEJP5lDJMZchhAuBVFjUSE4JyJtyAFAmsJ38kACgkQjUSE4JyJ
-tyBRpQv/YkUs3JVSAuwHTDjgE8QL7FrcAWWO2okXUHGGcz9e2GjDgrfAUNPl3c57
-URCI7ZXT+c6NX7p5NTurctAAT+1W3ZEqvm8NC0DwrZ5Np5U/1T9UTwI828b1o8nb
-DSWNMzoN5aAV8Gk+htxMMj3EJ2UY63wC1JKmnE1/Xv/ATD66Qk7b2rDhrR7MlKxS
-RgafHjO0gYK3Spvn3HqjwtKrdwrlhEalRhLtzO/WkOtj8DX0clq6SaRskzRRAmhD
-ayI9DNcghNozQcrGiIdcPKgHYelB9lrPrynFH2M7hpl+XgAFv9LPENXxAG0UiDKn
-HBNWl6/aasaal2PvhGaGoi2VSKAjQLpY8czurxt4EGAR2GBstBQNBhhBEsQj79oe
-QeiislaZcFBi0Je0KkLo4ZuC0L80WkLqcvYVTDTwnMimA7C5fvdiiAsydMwfVMeX
-yvlsWg2o+tcfLuth7ugfob8m5aHaGguxHQgm12B6x4Pdg2Q2KPNt5+3QVTrYUEru
-DB907Xep
-=YV43
+iQGzBAEBCgAdFiEEJP5lDJMZchhAuBVFjUSE4JyJtyAFAmsTG/EACgkQjUSE4JyJ
+tyBrHAwApJZO/Yb2JgxC1eJdPduQPVii5YMjH4iu4RWZIrxvIWa1HPkp/6ZCCuFl
+lshcltB5s2WgfFcp5zf0IXo96lEbugotum0zaUIzYo5avSYA3gMBDxxYb+vKU9za
+OOSqV/+rS7gI+ehDFVcug4LNlvWbhyiU5bwPowpdQaJqOdWK5/ByXOv9UDyymlpL
+pzJbICc2OswlCFae9Vdi7M1m1I8cMFFNK8G9O5iAyla1j6cR3Z58dXtMG5y4uJsh
+q2O9yeSrLDyZBuf6FBBQUnsPeBQM+GgGFrEkKtE/cWVAdVSpBJ31u80k+ueGhj3d
+I0tObbCTUX2vkUvY1JYgpx8UyhUL5ftP/3JelkdyDu9hDmaTPObNQQRprfw5gOIs
+gNMseCZ5OfZgFZdxgt1xv7Tlc4z23WZHRBDgVwbTTg6UY9T54F4pNh0+p6Q6I4j1
+2JSARALX/UANdR1seLw8mjeYl7LzXK3Bao1nAfc7DvCffvDrPsHw71UxP+xpGyXl
+De04y0s+
+=LguJ
 -----END PGP SIGNATURE-----

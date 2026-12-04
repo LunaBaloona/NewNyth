@@ -1,5 +1,5 @@
 Package: newnyth
-Version: 1.0.0-1
+Version: 1.1.0-1
 Architecture: amd64
 Maintainer: NewNyth Contributors <omeganetie+github@gmail.com>
 Homepage: https://github.com/LunaBaloona/NewNyth
@@ -12,11 +12,11 @@ Replaces: rustynyth (<= 0.7)
 Breaks: rustynyth (<= 0.7)
 Priority: optional
 Section: utils
-Filename: pool/main/n/newnyth/newnyth_1.0.0-1_amd64.deb
-Size: 15460148
-SHA256: 25ad522b4431fbdb23eb257500d7561cd5a619d8d373b53156bf379eee915787
-SHA1: 816c4b02c11cd1dd460976bd06a882ed9a9b010b
-MD5sum: 62a8a0f81206cd445047a3916e284d6e
+Filename: pool/main/n/newnyth/newnyth_1.1.0-1_amd64.deb
+Size: 15935054
+SHA256: 7537690fcf286a5db408e31443ebbacaccfa3e96cd628b8d51e09b0f6d8c3a23
+SHA1: 0ad1472071c2b5d68bc3ebd078d08aca0d2e46e8
+MD5sum: cf4a259213dd9aaf90a4d1bf7d0544cf
 Description: driver, daemon, CLI and GUI for the Roccat Nyth gaming mouse
  Modern Linux driver and configuration tools for the Roccat Nyth gaming
  mouse, rewritten in Rust from the original roccat-tools C codebase.
