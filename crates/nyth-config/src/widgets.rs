@@ -3,7 +3,7 @@
 //! The centrepiece is [`SegmentedSlider`]: Swarm never shows a bare
 //! slider — its rails are chunky rows of segments filled with the
 //! accent colour, tick labels underneath, and the current value in a
-//! dark read-out box to the right.
+//! dark box to the right that also takes a typed value.
 
 use eframe::egui;
 use std::ops::RangeInclusive;
@@ -41,7 +41,9 @@ const DECORATIVE_SEGMENTS: usize = 19;
 /// ```
 ///
 /// Interaction: click-to-jump, drag the knob anywhere along the rail,
-/// or focus and use the arrow keys.
+/// focus and use the arrow keys, or type a value into the value box
+/// (Enter or clicking elsewhere applies it, snapped to the step and
+/// clamped to the range; Esc cancels).
 pub struct SegmentedSlider<'a> {
     value: &'a mut f32,
     range: RangeInclusive<f32>,
@@ -83,7 +85,8 @@ impl<'a> SegmentedSlider<'a> {
         self
     }
 
-    /// Show the current value in a dark read-out box right of the rail.
+    /// Show the current value in a dark box right of the rail, where it
+    /// can also be typed.
     pub fn value_box(mut self, decimals: usize) -> Self {
         self.value_box = true;
         self.decimals = decimals;
@@ -282,17 +285,59 @@ impl egui::Widget for SegmentedSlider<'_> {
             if !enabled {
                 box_text = box_text.linear_multiply(0.55);
             }
-            ui.painter().text(
-                brect.center(),
-                egui::Align2::CENTER_CENTER,
-                format!("{:.*}", decimals, *value),
-                egui::FontId::proportional(13.0),
-                box_text,
+
+            // The box is a frameless text field over the painted frame.
+            // While it has focus the typed text lives in egui's temp
+            // memory; otherwise it always shows the current value.
+            let edit_id = id.with("value_box");
+            let shown = format!("{:.*}", decimals, *value);
+            let focused = ui.memory(|m| m.has_focus(edit_id));
+            let mut text = if focused {
+                ui.data_mut(|d| d.get_temp::<String>(edit_id))
+                    .unwrap_or_else(|| shown.clone())
+            } else {
+                shown
+            };
+            // A child Ui so the field does not allocate space twice: the
+            // box is already part of this widget's rect.
+            let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(brect));
+            let field = field_ui.add_sized(
+                brect.size(),
+                egui::TextEdit::singleline(&mut text)
+                    .id(edit_id)
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .align(egui::Align2::CENTER_CENTER)
+                    .font(egui::FontId::proportional(13.0))
+                    .text_color(box_text)
+                    .char_limit(8),
             );
+            if field.has_focus() {
+                ui.data_mut(|d| d.insert_temp(edit_id, text.clone()));
+            } else {
+                ui.data_mut(|d| d.remove::<String>(edit_id));
+            }
+            // Enter or a click elsewhere applies. Esc needs no check here:
+            // egui drops the focus first, so the next frame starts from
+            // the current value again and the typed text is gone.
+            if enabled
+                && field.lost_focus()
+                && let Some(v) = parse_typed(&text, min, max, step)
+                && set_value(value, v)
+            {
+                response.mark_changed();
+            }
         }
 
         response.on_hover_cursor(egui::CursorIcon::Grab)
     }
+}
+
+/// A value typed into the box, snapped and clamped like a drag; `None`
+/// when it is not a number (the box then shows the old value again).
+fn parse_typed(text: &str, min: f32, max: f32, step: f32) -> Option<f32> {
+    let v: f32 = text.trim().replace(',', ".").parse().ok()?;
+    v.is_finite().then(|| quantize(v, min, max, step))
 }
 
 /// Assign if different; returns whether the value changed.
@@ -323,6 +368,176 @@ mod tests {
         assert_eq!(quantize(-50.0, 0.0, 10.0, 1.0), 0.0);
         assert_eq!(quantize(42.0, 0.0, 10.0, 1.0), 10.0);
         assert_eq!(quantize(3.7, 0.0, 10.0, 0.0), 3.7);
+    }
+
+    #[test]
+    fn typed_values_snap_clamp_or_are_refused() {
+        // CPI 200..=12000 step 10.
+        assert_eq!(parse_typed("6650", 200.0, 12000.0, 10.0), Some(6650.0));
+        assert_eq!(parse_typed(" 6655 ", 200.0, 12000.0, 10.0), Some(6660.0));
+        assert_eq!(parse_typed("50", 200.0, 12000.0, 10.0), Some(200.0));
+        assert_eq!(parse_typed("99999", 200.0, 12000.0, 10.0), Some(12000.0));
+        // Sensitivity -5..=5 step 1, including a decimal comma.
+        assert_eq!(parse_typed("-3", -5.0, 5.0, 1.0), Some(-3.0));
+        assert_eq!(parse_typed("2,6", -5.0, 5.0, 1.0), Some(3.0));
+        // Not a number: refused.
+        assert_eq!(parse_typed("", 200.0, 12000.0, 10.0), None);
+        assert_eq!(parse_typed("abc", 200.0, 12000.0, 10.0), None);
+        assert_eq!(parse_typed("NaN", 200.0, 12000.0, 10.0), None);
+        assert_eq!(parse_typed("inf", 200.0, 12000.0, 10.0), None);
+    }
+
+    // ── Typing into the value box, driven through real egui input ──
+
+    /// A CPI slider (200..=12000, step 10) with its value box, run one
+    /// frame at a time with synthetic input.
+    struct Harness {
+        ctx: egui::Context,
+        frame: u32,
+        box_centre: egui::Pos2,
+    }
+
+    impl Harness {
+        fn new(value: &mut f32, enabled: bool) -> Self {
+            let mut h = Self {
+                ctx: egui::Context::default(),
+                frame: 0,
+                box_centre: egui::Pos2::ZERO,
+            };
+            // Two quiet frames to settle the layout and find the box.
+            h.run(value, enabled, vec![]);
+            h.run(value, enabled, vec![]);
+            h
+        }
+
+        /// One frame with `events`; true if the slider reported a change.
+        fn run(&mut self, value: &mut f32, enabled: bool, events: Vec<egui::Event>) -> bool {
+            let mut changed = false;
+            let mut centre = self.box_centre;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 200.0),
+                )),
+                time: Some(f64::from(self.frame) / 60.0),
+                events,
+                ..Default::default()
+            };
+            let mut out = self.ctx.run_pass(raw, |ctx| {
+                ctx.root_ui(|root| {
+                    egui::CentralPanel::default().show(root, |ui| {
+                        let spacing = ui.spacing().item_spacing.x;
+                        let slider = SegmentedSlider::new(value, 200.0..=12000.0)
+                            .step(10.0)
+                            .value_box(0);
+                        let r = ui.add_enabled(enabled, slider);
+                        changed = r.changed();
+                        // The response covers the rail plus 2 pt of slack.
+                        centre = egui::pos2(
+                            r.rect.max.x - 2.0 + spacing + BOX_W / 2.0,
+                            r.rect.center().y,
+                        );
+                    });
+                });
+            });
+            // No glyph backend here: drop the atlas updates (see theme.rs).
+            out.textures_delta.clear();
+            self.box_centre = centre;
+            self.frame += 1;
+            changed
+        }
+
+        /// Click `pos` (press and release on separate frames).
+        fn click(&mut self, value: &mut f32, enabled: bool, pos: egui::Pos2) {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            self.run(
+                value,
+                enabled,
+                vec![egui::Event::PointerMoved(pos), button(true)],
+            );
+            self.run(value, enabled, vec![button(false)]);
+        }
+
+        /// Click the box, clear it and type `text` (no Enter yet).
+        fn type_in(&mut self, value: &mut f32, enabled: bool, text: &str) {
+            let centre = self.box_centre;
+            self.click(value, enabled, centre);
+            let mut events = vec![key(egui::Key::End)];
+            events.extend((0..8).map(|_| key(egui::Key::Backspace)));
+            events.push(egui::Event::Text(text.into()));
+            self.run(value, enabled, events);
+        }
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        }
+    }
+
+    #[test]
+    fn typed_value_applies_on_enter_snapped_to_the_step() {
+        let mut v = 6650.0;
+        let mut h = Harness::new(&mut v, true);
+        h.type_in(&mut v, true, "6655");
+        assert_eq!(v, 6650.0, "nothing applies while typing");
+        assert!(h.run(&mut v, true, vec![key(egui::Key::Enter)]));
+        assert_eq!(v, 6660.0);
+        // Settled: the next frame reports no further change.
+        assert!(!h.run(&mut v, true, vec![]));
+    }
+
+    #[test]
+    fn typed_value_applies_when_clicking_elsewhere() {
+        let mut v = 6650.0;
+        let mut h = Harness::new(&mut v, true);
+        h.type_in(&mut v, true, "800");
+        h.click(&mut v, true, egui::pos2(700.0, 180.0));
+        assert_eq!(v, 800.0);
+    }
+
+    #[test]
+    fn typed_value_is_clamped_to_the_range() {
+        let mut v = 6650.0;
+        let mut h = Harness::new(&mut v, true);
+        h.type_in(&mut v, true, "50000");
+        h.run(&mut v, true, vec![key(egui::Key::Enter)]);
+        assert_eq!(v, 12000.0);
+    }
+
+    #[test]
+    fn escape_and_garbage_leave_the_value_alone() {
+        let mut v = 6650.0;
+        let mut h = Harness::new(&mut v, true);
+        h.type_in(&mut v, true, "9000");
+        assert!(!h.run(&mut v, true, vec![key(egui::Key::Escape)]));
+        // Nor on the frames after, when the field reports its lost focus.
+        for _ in 0..3 {
+            assert!(!h.run(&mut v, true, vec![]));
+        }
+        assert_eq!(v, 6650.0);
+
+        h.type_in(&mut v, true, "abc");
+        assert!(!h.run(&mut v, true, vec![key(egui::Key::Enter)]));
+        assert_eq!(v, 6650.0);
+    }
+
+    #[test]
+    fn disabled_box_cannot_be_typed_into() {
+        let mut v = 1600.0;
+        let mut h = Harness::new(&mut v, false);
+        h.type_in(&mut v, false, "3200");
+        assert!(!h.run(&mut v, false, vec![key(egui::Key::Enter)]));
+        assert_eq!(v, 1600.0);
     }
 
     #[test]

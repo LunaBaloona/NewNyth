@@ -188,14 +188,19 @@ impl NythConfigApp {
             move || wake_ctx.request_repaint(),
         );
         worker.submit(Job::Load, Then::Loaded { initial: true });
+        Self::build(DeviceState::disconnected(), worker, true)
+    }
 
+    /// The window around `state`, with `worker` doing its device I/O.
+    /// `loading` means a [`Job::Load`] is already in flight.
+    fn build(state: DeviceState, worker: Worker<Then>, loading: bool) -> Self {
         Self {
             pending_settings: None,
             pending_buttons: None,
-            state: DeviceState::disconnected(),
+            state,
             worker,
-            user_jobs: 1,
-            loading: true,
+            user_jobs: usize::from(loading),
+            loading,
             quit_when_idle: false,
             selected_profile: 0,
             section: Section::Settings,
@@ -610,6 +615,14 @@ impl NythConfigApp {
 
 impl eframe::App for NythConfigApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl NythConfigApp {
+    /// One frame of the whole window. Split from [`eframe::App::ui`] so
+    /// tests can drive it without an eframe frame.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         // Panels below need `ui` mutably, so grab a cheap context handle up
         // front (Context is an Arc internally; cloning is cheap).
         let ctx = ui.ctx().clone();
@@ -2533,7 +2546,8 @@ impl NythConfigApp {
         // layout (Swarm crams the profiles into a table; we keep cards).
         let max_apps = roccat_nyth_profile::config::MAX_APPS_PER_PROFILE;
         let min_card_w = 340.0;
-        let gap = ui.spacing().item_spacing.x;
+        // Wide, even gaps between the cards, across and down.
+        let gap = 16.0;
         let avail_w = ui.available_width();
         let num_cols = (((avail_w + gap) / (min_card_w + gap)).floor() as usize)
             .clamp(1, NYTH_PROFILE_NUM as usize);
@@ -2545,6 +2559,13 @@ impl NythConfigApp {
                 // Each card stretches to fill an equal-width cell of its row.
                 let rows = (NYTH_PROFILE_NUM as usize).div_ceil(num_cols);
                 for row in 0..rows {
+                    // Equal card heights per row: pad each body to the
+                    // tallest natural body of the row, measured last frame
+                    // (stored in egui's temp memory, re-measured each frame
+                    // so cards shrink again when apps are removed).
+                    let row_key = ui.scope_id().with(("autoswitch_row_h", row));
+                    let want_h: Option<f32> = ui.data(|d| d.get_temp(row_key));
+                    let mut row_max: f32 = 0.0;
                     ui.horizontal(|ui| {
                         // Explicit `add_space` gaps keep the cells exactly
                         // `gap` apart without double-counting item spacing.
@@ -2590,9 +2611,16 @@ impl NythConfigApp {
                                     .profile_names
                                     .get(profile_idx)
                                     .map(str::to_owned);
+                                // Cards lift off the page; the profile the
+                                // mouse is on right now is outlined in the
+                                // accent colour (it follows the device, so
+                                // an auto-switch moves the outline too).
+                                let active = profile_idx == self.state.active_profile;
+                                let look = crate::theme::CardLook::lifted(active);
                                 crate::theme::card_with_header_and_actions(
                                     ui,
                                     &format!("autoswitch_profile_{}", profile_idx + 1),
+                                    &look,
                                     &mut |ui| {
                                         // Pencil at the very left of the
                                         // header strip; it toggles the name
@@ -2710,6 +2738,7 @@ impl NythConfigApp {
                                         ui.label("Default");
                                     },
                                     |ui| {
+                                        let body_top = ui.min_rect().top();
                                         let apps = self
                                         .state
                                         .autoswitch
@@ -2820,6 +2849,15 @@ impl NythConfigApp {
                                             .remove(slot);
                                         self.autoswitch_dirty = true;
                                     }
+                                    let natural = ui.min_rect().bottom() - body_top;
+                                    row_max = row_max.max(natural);
+                                    if let Some(want) = want_h
+                                        && want > natural
+                                    {
+                                        // add_space adds one item gap too.
+                                        let gap_y = ui.spacing().item_spacing.y;
+                                        ui.add_space((want - natural - gap_y).max(0.0));
+                                    }
                                 },
                                 );
                             });
@@ -2859,7 +2897,13 @@ impl NythConfigApp {
                             }
                         }
                     });
-                    ui.add_space(8.0);
+                    if want_h.is_none_or(|w| (w - row_max).abs() > 0.5) {
+                        ui.data_mut(|d| d.insert_temp(row_key, row_max));
+                        ui.ctx().request_repaint();
+                    }
+                    if row + 1 < rows {
+                        ui.add_space(gap);
+                    }
                 }
             });
     }
@@ -2953,3 +2997,6 @@ mod tests {
         assert_eq!(out.chars().count(), 21);
     }
 }
+
+#[cfg(test)]
+mod preview;

@@ -32,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   surface-calibration steps show a spinner while the mouse works. Device
   controls wait for the running write to finish, and closing the window
   during a write waits for it too.
+- The value boxes next to the DPI and sensitivity sliders now take typed
+  values: click a box, type, then press Enter or click elsewhere. The
+  value snaps to the slider's step and stays within its range; Esc or
+  anything that is not a number keeps the old value.
+- The Auto-switch profile cards are easier to tell apart: they sit a
+  shade above the page with rounded corners, a thin accent rule along
+  the top and wider, even gaps, and all cards in a row share one height.
+  The card of the profile active on the mouse is outlined in the accent
+  colour and follows the mouse when it switches.
 
 ## [1.0.0] - 2026-11-27
 
