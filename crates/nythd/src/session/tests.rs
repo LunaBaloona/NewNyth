@@ -511,6 +511,27 @@ fn autoswitch_follows_a_profile_button_press() {
     assert_eq!(s.take_fx(), [Fx::Publish(3)]);
 }
 
+#[test]
+fn focusing_newnyth_keeps_the_current_profile() {
+    // In firefox (profile 3), then the user clicks the NewNyth window:
+    // the default profile must not take over.
+    let dir = TempDir::new("autoswitch-own");
+    let mut s = session_with(&dir, 0, autoswitch_configs(Some(0)));
+    s.on_window("firefox");
+    s.take_fx();
+    s.mock().take_ops();
+
+    s.on_window("newnyth");
+    s.on_window("NewNyth-Mini");
+    assert_eq!(s.current_profile(), 2);
+    assert!(s.mock().ops().is_empty());
+    assert!(s.take_fx().is_empty());
+
+    // Another unlisted app still uses the default.
+    s.on_window("kate");
+    assert_eq!(s.current_profile(), 0);
+}
+
 // ── Window capture for the GUI ──────────────────────────────────────
 
 #[test]

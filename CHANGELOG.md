@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicking the NewNyth or NewNyth Mini window no longer switches the
+  mouse to the auto-switch default profile: the profile you were using
+  stays active.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

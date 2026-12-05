@@ -21,8 +21,16 @@ use crate::dbus_service::NythDbusServer;
 use crate::events::{self, NythEvent};
 
 /// Window classes of our own programs: the GUI reports "newnyth", the
-/// Mini switcher "newnyth-mini". A capture must never bind them.
+/// Mini switcher "newnyth-mini". A capture must never bind them, and
+/// focusing them must never switch the profile: the user opened them to
+/// look at or change the profile they were just using.
 const OWN_WINDOW_CLASSES: [&str; 2] = ["newnyth", "newnyth-mini"];
+
+fn is_own_window(app_class: &str) -> bool {
+    OWN_WINDOW_CLASSES
+        .iter()
+        .any(|own| own.eq_ignore_ascii_case(app_class))
+}
 
 /// Everything the daemon does to the world outside the mouse.
 pub trait Effects {
@@ -190,15 +198,21 @@ impl<T: Transport, E: Effects> Session<T, E> {
     /// The active window changed to `app_class`. Either completes a
     /// pending capture request from the GUI or, with auto-switch on,
     /// moves the mouse to the profile bound to that app (or the default).
+    /// Our own windows leave the profile alone.
     pub fn on_window(&mut self, app_class: &str) {
         let request = self.config_dir.join("capture_request.txt");
         if request.exists() {
-            if !OWN_WINDOW_CLASSES.contains(&app_class) {
+            if !is_own_window(app_class) {
                 log::info!("Captured app class: {}", app_class);
                 let _ = std::fs::create_dir_all(&self.config_dir);
                 let _ = std::fs::write(self.config_dir.join("captured_app.txt"), app_class);
                 let _ = std::fs::remove_file(&request);
             }
+            return;
+        }
+
+        if is_own_window(app_class) {
+            log::trace!("Auto-switch: {} is NewNyth itself, staying put", app_class);
             return;
         }
 
