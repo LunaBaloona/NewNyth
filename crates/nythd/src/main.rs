@@ -269,6 +269,7 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
         roccat_nyth_profile::config::config_dir(),
     );
     session.announce();
+    session.enforce_lock();
 
     // Watch the config files for changes so edits are picked up even when
     // the D-Bus reload notification never arrives (or the daemon runs
@@ -276,11 +277,13 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     let openers_path = roccat_nyth_profile::config::openers_path();
     let autoswitch_path = roccat_nyth_profile::config::autoswitch_path();
     let settings_path = roccat_nyth_profile::config::settings_path();
+    let lock_path = roccat_nyth_profile::config::profile_lock_path();
     let config_stamp_now = || {
         (
             file_mtime(&openers_path),
             file_mtime(&autoswitch_path),
             file_mtime(&settings_path),
+            file_mtime(&lock_path),
         )
     };
     let mut config_stamp = config_stamp_now();
@@ -360,11 +363,12 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
 fn log_configs(what: &str, configs: &Configs) {
     let on_off = |b: bool| if b { "on" } else { "off" };
     log::info!(
-        "{} (auto-switch: {}, default profile: {:?}, notifications: {})",
+        "{} (auto-switch: {}, default profile: {:?}, notifications: {}, locked profile: {:?})",
         what,
         on_off(configs.autoswitch.enabled),
         configs.autoswitch.default_profile,
-        on_off(configs.settings.notifications)
+        on_off(configs.settings.notifications),
+        configs.lock.locked_profile.map(|p| p + 1)
     );
 }
 

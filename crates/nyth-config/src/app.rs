@@ -8,6 +8,7 @@ use roccat_nyth_hid::protocol::*;
 use crate::daemon::{Call, DaemonLink, Reply};
 use crate::device::{Job, Outcome, TcuOp, Worker};
 use crate::state::{ASSIGNABLE_BUTTON_TYPES, DeviceState, hid_key_name};
+use roccat_nyth_profile::config::ProfileLock;
 
 mod advanced;
 mod autoswitch;
@@ -201,6 +202,9 @@ pub struct NythConfigApp {
     name_edit_focus: bool,
     /// Last time the active-profile byte was re-read (indicator refresh poll).
     last_profile_poll: std::time::Instant,
+    /// The profile lock, re-read with the profile poll so a lock set in
+    /// the Mini window or with nythctl shows up here too.
+    profile_lock: ProfileLock,
     /// Mouse illustrations for the Buttons tab, decoded lazily on first visit.
     tex_nyth_top: Option<egui::TextureHandle>,
     tex_nyth_side: Option<egui::TextureHandle>,
@@ -265,6 +269,7 @@ impl NythConfigApp {
             name_editing: None,
             name_edit_focus: false,
             last_profile_poll: std::time::Instant::now(),
+            profile_lock: ProfileLock::load(),
             tex_nyth_top: None,
             tex_nyth_side: None,
         }
@@ -472,7 +477,30 @@ impl NythConfigApp {
             return;
         }
         self.last_profile_poll = std::time::Instant::now();
+        self.profile_lock = ProfileLock::load();
         self.submit(Job::PollActiveProfile, Then::Poll);
+    }
+
+    /// The lock above profile `index` was clicked: lock that profile, or
+    /// release it when it is the locked one. The daemon moves the mouse
+    /// and the profile poll shows the switch.
+    fn toggle_profile_lock(&mut self, index: u8, ctx: &egui::Context) {
+        let lock = self.profile_lock.toggled(index);
+        match lock.save() {
+            Ok(()) => {
+                let msg = match lock.locked_profile {
+                    Some(p) => format!(
+                        "Profile {} locked: it stays active whatever window is in front",
+                        p + 1
+                    ),
+                    None => format!("Profile {} unlocked", index + 1),
+                };
+                self.profile_lock = lock;
+                self.set_status(msg, ctx);
+                self.nudge_daemon(DaemonThen::Quiet);
+            }
+            Err(e) => self.set_status(format!("Could not save the profile lock: {e}"), ctx),
+        }
     }
 
     /// The poll came back. When the device moved on by itself, the viewed
@@ -790,38 +818,72 @@ impl NythConfigApp {
         egui::Panel::bottom("profile_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if self.state.connected {
-                    ui.label(egui::RichText::new("Profile").strong());
+                    // Level with the buttons, below their locks.
+                    ui.vertical(|ui| {
+                        ui.add_space(15.0);
+                        ui.label(egui::RichText::new("Profile").strong());
+                    });
 
                     let prev = self.selected_profile;
+                    let mut lock_click = None;
                     for i in 0..NYTH_PROFILE_NUM {
-                        let btn = if i == self.selected_profile {
-                            egui::Button::new(egui::RichText::new(format!("{}", i + 1)).strong())
-                                .fill(ui.visuals().selection.bg_fill)
-                        } else {
-                            egui::Button::new(format!("{}", i + 1))
-                        };
-                        let tip = match self.state.profile_names.get(i) {
-                            Some(name) => format!("Profile {}: {}", i + 1, name),
-                            None => format!("Profile {}", i + 1),
-                        };
-                        let r = ui.add_sized([30.0, 26.0], btn).on_hover_text(tip);
-                        if r.clicked() && i != self.selected_profile {
-                            if self.settings_dirty || self.buttons_dirty {
-                                // Switching reloads the editor and would
-                                // drop pending edits: ask first. Auto-switch
-                                // edits are global and survive a switch, so
-                                // they do not trigger this prompt.
-                                self.switch_prompt = Some(i);
+                        // Each profile is a column: its lock above its button.
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            let locked = self.profile_lock.locked_profile == Some(i);
+                            let lock_tip = if locked {
+                                format!(
+                                    "Profile {} is locked: auto-switch leaves it active \
+                                 whatever window is in front. Click to unlock.",
+                                    i + 1
+                                )
                             } else {
-                                self.selected_profile = i;
+                                format!(
+                                    "Lock profile {}: switch to it and keep it active \
+                                 whatever window is in front",
+                                    i + 1
+                                )
+                            };
+                            if crate::widgets::padlock(ui, locked, egui::vec2(30.0, 14.0))
+                                .on_hover_text(lock_tip)
+                                .clicked()
+                            {
+                                lock_click = Some(i);
                             }
-                        }
-                        if i == self.state.active_profile {
-                            ui.painter().line_segment(
-                                [r.rect.left_bottom(), r.rect.right_bottom()],
-                                ui.visuals().widgets.active.fg_stroke,
-                            );
-                        }
+                            let btn = if i == self.selected_profile {
+                                egui::Button::new(
+                                    egui::RichText::new(format!("{}", i + 1)).strong(),
+                                )
+                                .fill(ui.visuals().selection.bg_fill)
+                            } else {
+                                egui::Button::new(format!("{}", i + 1))
+                            };
+                            let tip = match self.state.profile_names.get(i) {
+                                Some(name) => format!("Profile {}: {}", i + 1, name),
+                                None => format!("Profile {}", i + 1),
+                            };
+                            let r = ui.add_sized([30.0, 26.0], btn).on_hover_text(tip);
+                            if r.clicked() && i != self.selected_profile {
+                                if self.settings_dirty || self.buttons_dirty {
+                                    // Switching reloads the editor and would
+                                    // drop pending edits: ask first. Auto-switch
+                                    // edits are global and survive a switch, so
+                                    // they do not trigger this prompt.
+                                    self.switch_prompt = Some(i);
+                                } else {
+                                    self.selected_profile = i;
+                                }
+                            }
+                            if i == self.state.active_profile {
+                                ui.painter().line_segment(
+                                    [r.rect.left_bottom(), r.rect.right_bottom()],
+                                    ui.visuals().widgets.active.fg_stroke,
+                                );
+                            }
+                        });
+                    }
+                    if let Some(i) = lock_click {
+                        self.toggle_profile_lock(i, &ctx);
                     }
 
                     if prev != self.selected_profile {

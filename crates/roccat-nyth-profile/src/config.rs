@@ -3,9 +3,10 @@
 //! Reads and writes the JSON files under `~/.config/newnyth/`:
 //! `openers.json` (per-profile, per-button launch commands),
 //! `autoswitch.json` (window app class to profile bindings),
-//! `profile_names.json` (display names) and `settings.json` (app
-//! preferences such as the desktop notification switch). The daemon
-//! reads them all, the GUI and nythctl write them.
+//! `profile_names.json` (display names), `settings.json` (app
+//! preferences such as the desktop notification switch) and
+//! `profile_lock.json` (the profile lock). The daemon reads them all,
+//! the GUI, the Mini window and nythctl write them.
 //!
 //! Every file carries a `version` field (absent counts as 1), so a
 //! later format change can migrate old files instead of failing to
@@ -392,9 +393,86 @@ impl AppSettings {
     }
 }
 
+// ────────────── Profile lock ─────────────────────────────────────────────────
+
+/// Path to the profile-lock file.
+pub fn profile_lock_path() -> PathBuf {
+    config_dir().join("profile_lock.json")
+}
+
+/// The profile lock: while a profile is locked, the daemon moves the
+/// mouse to it and auto-switching leaves it there, whatever window is
+/// in front. Switching by hand (mouse button, GUI, Mini, nythctl)
+/// still works. Its own file, so saving the auto-switch settings can
+/// never undo a lock set from another window.
+///
+/// Stored as JSON: `{"version": 1, "locked_profile": 3}` (0-based).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProfileLock {
+    /// File format version; files without the field load as
+    /// [`CONFIG_FORMAT_VERSION`].
+    #[serde(default = "default_config_version")]
+    pub version: u32,
+    /// The locked profile (0-4), or `None` when nothing is locked.
+    #[serde(default)]
+    pub locked_profile: Option<u8>,
+}
+
+impl Default for ProfileLock {
+    fn default() -> Self {
+        Self {
+            version: CONFIG_FORMAT_VERSION,
+            locked_profile: None,
+        }
+    }
+}
+
+impl ProfileLock {
+    /// Load from disk. A missing or invalid file means no lock, and an
+    /// out-of-range profile is ignored.
+    pub fn load() -> Self {
+        let mut lock: Self = load_json(&profile_lock_path(), "profile lock");
+        lock.locked_profile = lock
+            .locked_profile
+            .filter(|p| *p < roccat_nyth_hid::protocol::NYTH_PROFILE_NUM);
+        lock
+    }
+
+    /// Save to disk atomically. Creates the config directory if needed.
+    pub fn save(&self) -> Result<(), String> {
+        save_json(self, &profile_lock_path())
+    }
+
+    /// The lock after a click on profile `index`'s lock: locks it, or
+    /// releases it when it is the locked one.
+    pub fn toggled(&self, index: u8) -> Self {
+        Self {
+            version: CONFIG_FORMAT_VERSION,
+            locked_profile: if self.locked_profile == Some(index) {
+                None
+            } else {
+                Some(index)
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_lock_toggles_and_parses() {
+        let none = ProfileLock::default();
+        assert_eq!(none.toggled(3).locked_profile, Some(3));
+        assert_eq!(none.toggled(3).toggled(3).locked_profile, None);
+        assert_eq!(none.toggled(3).toggled(1).locked_profile, Some(1));
+        let parsed: ProfileLock = serde_json::from_str(r#"{"locked_profile": 2}"#).unwrap();
+        assert_eq!(parsed.locked_profile, Some(2));
+        assert_eq!(parsed.version, CONFIG_FORMAT_VERSION);
+        let empty: ProfileLock = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.locked_profile, None);
+    }
 
     #[test]
     fn profile_for_app_matches_case_insensitively() {

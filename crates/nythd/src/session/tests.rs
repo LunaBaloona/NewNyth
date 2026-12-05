@@ -532,6 +532,54 @@ fn focusing_newnyth_keeps_the_current_profile() {
     assert_eq!(s.current_profile(), 0);
 }
 
+// ── Profile lock ────────────────────────────────────────────────────
+
+fn locked(mut configs: Configs, index: u8) -> Configs {
+    configs.lock.locked_profile = Some(index);
+    configs
+}
+
+#[test]
+fn setting_a_lock_moves_the_mouse_and_holds_it_against_windows() {
+    let dir = TempDir::new("lock");
+    let mut s = session_with(&dir, 0, autoswitch_configs(Some(0)));
+
+    s.set_configs(locked(autoswitch_configs(Some(0)), 3));
+    assert_eq!(s.mock().active_profile(), 3);
+    assert_eq!(s.take_fx(), [Fx::Publish(4)]);
+
+    s.mock().take_ops();
+    s.on_window("firefox");
+    s.on_window("kate");
+    assert_eq!(s.current_profile(), 3);
+    assert!(s.mock().ops().is_empty());
+    assert!(s.take_fx().is_empty());
+
+    // A reload with the same lock does not move a hand-switched mouse back.
+    s.mock().set_active_profile(1);
+    s.handle_event(&NythEvent::ProfileChanged { profile_index: 1 });
+    s.take_fx();
+    s.set_configs(locked(autoswitch_configs(Some(0)), 3));
+    assert_eq!(s.current_profile(), 1);
+    assert!(s.take_fx().is_empty());
+
+    // Released: auto-switching is back.
+    s.set_configs(autoswitch_configs(Some(0)));
+    s.on_window("firefox");
+    assert_eq!(s.current_profile(), 2);
+}
+
+#[test]
+fn a_lock_found_on_connect_is_applied() {
+    let dir = TempDir::new("lock-connect");
+    let mut s = session_with(&dir, 0, locked(Configs::default(), 4));
+    s.enforce_lock();
+    assert_eq!(s.mock().active_profile(), 4);
+    assert_eq!(s.take_fx(), [Fx::Publish(5)]);
+    s.enforce_lock();
+    assert!(s.take_fx().is_empty(), "already there");
+}
+
 // ── Window capture for the GUI ──────────────────────────────────────
 
 #[test]

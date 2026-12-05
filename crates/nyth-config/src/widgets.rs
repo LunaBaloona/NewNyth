@@ -350,6 +350,45 @@ fn set_value(value: &mut f32, new: f32) -> bool {
     }
 }
 
+/// A small padlock button: closed and in the accent colour when
+/// `locked`, open and dim otherwise. Drawn with shapes, as the bundled
+/// font has no padlock character.
+pub fn padlock(ui: &mut egui::Ui, locked: bool, size: egui::Vec2) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let colour = if locked {
+            crate::theme::ACCENT
+        } else if response.hovered() {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        paint_padlock(ui.painter(), rect.center(), locked, colour);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Paint a padlock about 10 by 13 points around `centre`.
+fn paint_padlock(painter: &egui::Painter, centre: egui::Pos2, locked: bool, colour: egui::Color32) {
+    let body = egui::Rect::from_center_size(centre + egui::vec2(0.0, 2.5), egui::vec2(10.0, 7.0));
+    painter.rect_filled(body, 1.5, colour);
+    // The shackle: two legs joined by a half circle. Open, it is lifted
+    // and its left leg stops short of the body.
+    let r = 3.0;
+    let lift = if locked { 0.0 } else { 2.5 };
+    let arc_y = body.top() - 2.0 - lift;
+    let mut points = vec![egui::pos2(centre.x + r, body.top())];
+    points.push(egui::pos2(centre.x + r, arc_y));
+    for step in 1..12 {
+        let a = std::f32::consts::PI * step as f32 / 12.0;
+        points.push(egui::pos2(centre.x + r * a.cos(), arc_y - r * a.sin()));
+    }
+    points.push(egui::pos2(centre.x - r, arc_y));
+    let left_end = if locked { body.top() } else { arc_y + 1.5 };
+    points.push(egui::pos2(centre.x - r, left_end));
+    painter.add(egui::Shape::line(points, egui::Stroke::new(1.5, colour)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

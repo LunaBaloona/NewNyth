@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Profile lock: a padlock above each profile button, in the
+  configuration window's bottom bar and in NewNyth Mini. Click it to
+  switch to that profile and keep it active whatever window is in
+  front; click it again to release it. Switching by hand still works
+  while a profile is locked. The lock is kept in `profile_lock.json`
+  and lasts until released, even across restarts.
+
 ### Fixed
 
 - Clicking the NewNyth or NewNyth Mini window no longer switches the

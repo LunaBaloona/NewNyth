@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use roccat_nyth_hid::transport::Transport;
 use roccat_nyth_profile::NythDevice;
-use roccat_nyth_profile::config::{AppSettings, AutoSwitchConfig, OpenersConfig};
+use roccat_nyth_profile::config::{AppSettings, AutoSwitchConfig, OpenersConfig, ProfileLock};
 
 use crate::dbus_service::NythDbusServer;
 use crate::events::{self, NythEvent};
@@ -100,6 +100,7 @@ pub struct Configs {
     pub openers: OpenersConfig,
     pub autoswitch: AutoSwitchConfig,
     pub settings: AppSettings,
+    pub lock: ProfileLock,
 }
 
 impl Configs {
@@ -108,6 +109,7 @@ impl Configs {
             openers: OpenersConfig::load(),
             autoswitch: AutoSwitchConfig::load(),
             settings: AppSettings::load(),
+            lock: ProfileLock::load(),
         }
     }
 }
@@ -160,8 +162,27 @@ impl<T: Transport, E: Effects> Session<T, E> {
     }
 
     /// Replace the configs (startup, D-Bus reload request, file change).
+    /// A newly set profile lock moves the mouse to the locked profile.
     pub fn set_configs(&mut self, configs: Configs) {
+        let lock_changed = configs.lock.locked_profile != self.configs.lock.locked_profile;
         self.configs = configs;
+        if lock_changed {
+            self.enforce_lock();
+        }
+    }
+
+    /// Move the mouse to the locked profile, if one is locked and the
+    /// mouse is elsewhere. Runs when the lock is set and on connect;
+    /// switching by hand afterwards is left alone.
+    pub fn enforce_lock(&mut self) {
+        if let Some(locked) = self.configs.lock.locked_profile
+            && locked != self.current_profile
+        {
+            log::info!("Profile lock: moving to profile {}", locked + 1);
+            if let Err(e) = self.switch_profile(locked) {
+                log::warn!("Profile lock: could not switch: {}", e);
+            }
+        }
     }
 
     /// Show a notification unless the user switched them off. Callers log
@@ -198,7 +219,7 @@ impl<T: Transport, E: Effects> Session<T, E> {
     /// The active window changed to `app_class`. Either completes a
     /// pending capture request from the GUI or, with auto-switch on,
     /// moves the mouse to the profile bound to that app (or the default).
-    /// Our own windows leave the profile alone.
+    /// Our own windows and a profile lock leave the profile alone.
     pub fn on_window(&mut self, app_class: &str) {
         let request = self.config_dir.join("capture_request.txt");
         if request.exists() {
@@ -213,6 +234,14 @@ impl<T: Transport, E: Effects> Session<T, E> {
 
         if is_own_window(app_class) {
             log::trace!("Auto-switch: {} is NewNyth itself, staying put", app_class);
+            return;
+        }
+        if let Some(locked) = self.configs.lock.locked_profile {
+            log::trace!(
+                "Auto-switch: {} ignored, profile {} is locked",
+                app_class,
+                locked + 1
+            );
             return;
         }
 
