@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The daemon's D-Bus interface gains a read-only `LockedProfile`
   property (1-5, or 0 when no profile is locked).
 
+### Changed
+
+- The Auto-apply switch moved from the profile bar to the bar above
+  it, in line with the Apply (or Save) and Revert buttons. The three
+  are centred together, the same on every tab.
+
 ### Fixed
 
 - Clicking the NewNyth or NewNyth Mini window no longer switches the

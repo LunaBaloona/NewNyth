@@ -462,13 +462,8 @@ impl NythConfigApp {
                 ui.label(egui::RichText::new("● Unsaved changes").weak().italics());
             });
         }
-        let (save_clicked, revert_clicked) = crate::theme::centered_pair_enabled(
-            ui,
-            self.autoswitch_dirty,
-            "Save auto-switch settings",
-            self.autoswitch_dirty,
-            "Revert",
-        );
+        let (save_clicked, revert_clicked) =
+            self.action_bar(ui, self.autoswitch_dirty, "Save auto-switch settings");
         if save_clicked {
             match self.state.save_autoswitch() {
                 Ok(()) => {

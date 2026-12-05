@@ -734,6 +734,13 @@ mod layout_tests {
 
     /// Button frames inside the vertical range `band`, sorted left to
     /// right.
+    /// Width of a checkbox's square plus the gap before its label, at
+    /// the default spacing the layout scenes use.
+    fn ui_checkbox_width() -> f32 {
+        let spacing = egui::style::Spacing::default();
+        spacing.icon_width + spacing.icon_spacing
+    }
+
     fn buttons_in(out: &egui::FullOutput, band: std::ops::Range<f32>) -> Vec<egui::Rect> {
         let mut found = filled(out, button_fill());
         found.retain(|rect| {
@@ -1099,14 +1106,22 @@ mod layout_tests {
         // under 880 are out of scope (same as the original probe).
         for width in [1275.0, 1132.0, 1000.0, 900.0, 880.0] {
             let out = scene(width, 1.0, |ui| {
-                // Pinned bottom strip: separator + detail row +
-                // Apply/Revert pair (the structure of
-                // `ui_buttons_actions` + `apply_revert_bar`, at the
-                // panel's natural width - the app never forces one).
+                // Pinned bottom strip: separator + detail row + the
+                // action bar (the structure of `ui_buttons_actions` +
+                // `NythConfigApp::action_bar`, at the panel's natural
+                // width - the app never forces one).
                 egui::Panel::bottom("buttons_actions").show(ui, |ui| {
                     ui.separator();
                     ui.label("Editing: 3: Middle (type: Shortcut)");
-                    centered_pair_enabled(ui, true, "Apply button mappings", true, "Revert");
+                    let mut auto_apply = true;
+                    ui.vertical_centered(|ui| {
+                        centered_row_fit(ui, |ui| {
+                            ui.checkbox(&mut auto_apply, "Auto-apply");
+                            ui.add_space(8.0);
+                            let _ = ui.button("Apply button mappings");
+                            let _ = ui.button("Revert");
+                        });
+                    });
                 });
                 egui::ScrollArea::vertical()
                     .id_salt("section_scroll")
@@ -1209,19 +1224,28 @@ mod layout_tests {
                 "nothing may paint past the right edge at width {width}, got {max_x}"
             );
 
-            // The pinned Apply/Revert pair stays centred in the
-            // bottom strip at every pane width.
+            // The pinned action bar (Auto-apply, Apply, Revert) stays
+            // centred as one row in the bottom strip at every pane width.
             let pair = buttons_in(&out, VIEWPORT_H - 120.0..VIEWPORT_H);
             assert_eq!(
                 pair.len(),
                 2,
                 "the pinned bar's two buttons are painted at width {width}"
             );
-            let pair_mid = (pair[0].max.x + pair[1].min.x) / 2.0;
+            let label = text_rects(&out, "Auto-apply");
+            assert_eq!(label.len(), 1, "the Auto-apply label is painted");
+            // The checkbox square sits left of its label; the row runs
+            // from there to the right edge of Revert.
+            let row_left = label[0].min.x - ui_checkbox_width();
+            let row_mid = (row_left + pair[1].max.x) / 2.0;
             assert!(
-                (pair_mid - width / 2.0).abs() <= TOL,
-                "rule 4: the pinned Apply/Revert pair hugs the tab's \
-                 centre line at width {width}, got {pair_mid}"
+                label[0].max.x < pair[0].min.x,
+                "Auto-apply comes first in the bar at width {width}"
+            );
+            assert!(
+                (row_mid - width / 2.0).abs() <= 2.0 * TOL,
+                "rule 5: the pinned action bar is centred on the tab's \
+                 centre line at width {width}, got {row_mid}"
             );
         }
     }

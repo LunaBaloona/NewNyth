@@ -899,9 +899,8 @@ impl NythConfigApp {
                         self.load_pending_from_profile();
                     }
 
-                    ui.separator();
-                    ui.checkbox(&mut self.auto_apply_profile, "Auto-apply");
-
+                    // The Auto-apply switch itself lives in the action bar
+                    // above (`action_bar`), in line with Apply and Revert.
                     if self.auto_apply_profile
                         && prev != self.selected_profile
                         && self.selected_profile != self.state.active_profile
@@ -912,10 +911,12 @@ impl NythConfigApp {
 
                     if !self.auto_apply_profile
                         && self.selected_profile != self.state.active_profile
-                        && ui.button("Activate on device").clicked()
                     {
-                        let idx = self.selected_profile;
-                        self.activate_profile_on_device(idx);
+                        ui.separator();
+                        if ui.button("Activate on device").clicked() {
+                            let idx = self.selected_profile;
+                            self.activate_profile_on_device(idx);
+                        }
                     }
                 } else if !self.loading {
                     ui.colored_label(
@@ -1084,6 +1085,38 @@ impl NythConfigApp {
 
     // ─── Shared apply / revert bar ─────────────────────────────
 
+    /// The bar at the foot of every tab: the Auto-apply switch, the tab's
+    /// Apply (or Save) button and Revert, centred together as one row.
+    /// Both buttons share `enabled`. Returns `(apply_clicked,
+    /// revert_clicked)`.
+    pub(super) fn action_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        enabled: bool,
+        apply_label: &str,
+    ) -> (bool, bool) {
+        let auto_apply = &mut self.auto_apply_profile;
+        // centered_row_fit parks the row on its parent's centre line, so
+        // the parent has to be a centring layout.
+        ui.vertical_centered(|ui| {
+            crate::theme::centered_row_fit(ui, |ui| {
+                ui.checkbox(auto_apply, "Auto-apply").on_hover_text(
+                    "Switch the mouse to a profile as soon as you select it in the bar below",
+                );
+                ui.add_space(8.0);
+                let apply = ui
+                    .add_enabled(enabled, egui::Button::new(apply_label))
+                    .clicked();
+                let revert = ui
+                    .add_enabled(enabled, egui::Button::new("Revert"))
+                    .clicked();
+                (apply, revert)
+            })
+            .inner
+        })
+        .inner
+    }
+
     fn apply_revert_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_settings: bool) {
         let dirty = if is_settings {
             self.settings_dirty
@@ -1104,13 +1137,7 @@ impl NythConfigApp {
             "Apply button mappings"
         };
         let busy = self.busy();
-        let (apply_clicked, revert_clicked) = crate::theme::centered_pair_enabled(
-            ui,
-            dirty && !busy,
-            label,
-            dirty && !busy,
-            "Revert",
-        );
+        let (apply_clicked, revert_clicked) = self.action_bar(ui, dirty && !busy, label);
         if apply_clicked {
             if is_settings {
                 self.submit_settings(None);
