@@ -457,6 +457,76 @@ impl ProfileLock {
     }
 }
 
+/// Keeps a [`ProfileLock`] in step with its file, so every window shows
+/// the same lock. [`ProfileLockWatch::refresh`] only re-reads the file
+/// when it changed, so windows can call it on every repaint.
+#[derive(Debug, Clone, Default)]
+pub struct ProfileLockWatch {
+    lock: ProfileLock,
+    /// Modification time and length of the file last read; `None` when
+    /// it did not exist.
+    stamp: Option<(Option<std::time::SystemTime>, u64)>,
+    loaded: bool,
+}
+
+impl ProfileLockWatch {
+    /// The current lock, read from disk.
+    pub fn new() -> Self {
+        let mut watch = Self::default();
+        watch.refresh();
+        watch
+    }
+
+    /// Show `lock` and ignore the file until it changes (previews).
+    pub fn showing(lock: ProfileLock) -> Self {
+        Self {
+            lock,
+            stamp: lock_file_stamp(),
+            loaded: true,
+        }
+    }
+
+    pub fn lock(&self) -> &ProfileLock {
+        &self.lock
+    }
+
+    pub fn locked_profile(&self) -> Option<u8> {
+        self.lock.locked_profile
+    }
+
+    /// Re-read the file if another program changed it. True when the
+    /// lock changed.
+    pub fn refresh(&mut self) -> bool {
+        let stamp = lock_file_stamp();
+        if self.loaded && stamp == self.stamp {
+            return false;
+        }
+        self.stamp = stamp;
+        self.loaded = true;
+        let lock = ProfileLock::load();
+        let changed = lock != self.lock;
+        self.lock = lock;
+        changed
+    }
+
+    /// Lock profile `index`, or release it when it is the locked one,
+    /// starting from what the file says now, and save.
+    pub fn toggle(&mut self, index: u8) -> Result<&ProfileLock, String> {
+        self.refresh();
+        let lock = self.lock.toggled(index);
+        lock.save()?;
+        self.lock = lock;
+        self.stamp = lock_file_stamp();
+        Ok(&self.lock)
+    }
+}
+
+fn lock_file_stamp() -> Option<(Option<std::time::SystemTime>, u64)> {
+    std::fs::metadata(profile_lock_path())
+        .ok()
+        .map(|m| (m.modified().ok(), m.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

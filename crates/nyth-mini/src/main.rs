@@ -5,7 +5,7 @@
 use eframe::egui;
 use roccat_nyth_hid::protocol::NYTH_PROFILE_NUM;
 use roccat_nyth_profile::NythDevice;
-use roccat_nyth_profile::config::{ProfileLock, ProfileNames};
+use roccat_nyth_profile::config::{ProfileLockWatch, ProfileNames};
 
 fn main() -> Result<(), eframe::Error> {
     let args: Vec<String> = std::env::args().collect();
@@ -36,8 +36,8 @@ fn main() -> Result<(), eframe::Error> {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("NewNyth Mini")
-        .with_inner_size([220.0, 128.0])
-        .with_min_inner_size([200.0, 118.0])
+        .with_inner_size([220.0, 130.0])
+        .with_min_inner_size([200.0, 120.0])
         .with_resizable(false);
 
     if let Some(icon) = load_icon() {
@@ -65,8 +65,9 @@ struct MiniApp {
     /// the main app). Re-read with every device poll, so names rename
     /// themselves in the tooltips while both apps run.
     profile_names: ProfileNames,
-    /// The profile lock, re-read with every poll like the names.
-    profile_lock: ProfileLock,
+    /// The profile lock, re-read whenever its file changes, so a lock set
+    /// in the main window shows up here at once (and the other way round).
+    profile_lock: ProfileLockWatch,
 }
 
 impl MiniApp {
@@ -85,7 +86,7 @@ impl MiniApp {
             status: None,
             last_poll: std::time::Instant::now(),
             profile_names: ProfileNames::load(),
-            profile_lock: ProfileLock::load(),
+            profile_lock: ProfileLockWatch::new(),
         }
     }
 
@@ -113,10 +114,8 @@ impl MiniApp {
     /// it when it is the locked one, and tell the daemon, which moves
     /// the mouse.
     fn toggle_lock(&mut self, index: u8) {
-        let lock = self.profile_lock.toggled(index);
-        match lock.save() {
-            Ok(()) => {
-                self.profile_lock = lock;
+        match self.profile_lock.toggle(index) {
+            Ok(_) => {
                 self.status = None;
                 if let Err(e) = roccat_nyth_profile::daemon_client::notify_config_changed() {
                     log::warn!("Could not notify the daemon: {e}");
@@ -159,8 +158,9 @@ impl eframe::App for MiniApp {
             // Display names are edited in the main app; re-reading the
             // tiny config file each poll keeps the tooltips fresh.
             self.profile_names = ProfileNames::load();
-            self.profile_lock = ProfileLock::load();
         }
+        // A lock set in the main window shows up on the next repaint.
+        self.profile_lock.refresh();
 
         egui::CentralPanel::default().show(ui, |ui| {
             ui.vertical_centered(|ui| {
@@ -184,13 +184,13 @@ impl eframe::App for MiniApp {
                     let row_layout = egui::Layout::left_to_right(egui::Align::Center)
                         .with_cross_align(egui::Align::Center);
                     let mut lock_click = None;
-                    ui.allocate_ui_with_layout(egui::vec2(row_width, 43.0), row_layout, |ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(row_width, 45.0), row_layout, |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         for i in 0..NYTH_PROFILE_NUM {
                             // Each profile is a column: its lock above its button.
                             ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            let locked = self.profile_lock.locked_profile == Some(i);
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let locked = self.profile_lock.locked_profile() == Some(i);
                             let lock_tip = if locked {
                                 format!("Profile {} is locked. Click to unlock.", i + 1)
                             } else {
@@ -199,7 +199,7 @@ impl eframe::App for MiniApp {
                                     i + 1
                                 )
                             };
-                            if padlock(ui, locked, egui::vec2(34.0, 14.0))
+                            if lock_button(ui, locked, 34.0, egui::vec2(20.0, 15.0))
                                 .on_hover_text(lock_tip)
                                 .clicked()
                             {
@@ -276,43 +276,69 @@ impl eframe::App for MiniApp {
     }
 }
 
-/// A small padlock button: closed and highlighted when `locked`, open
-/// and dim otherwise. Drawn with shapes, as not every font has a
-/// padlock character.
-fn padlock(ui: &mut egui::Ui, locked: bool, size: egui::Vec2) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let colour = if locked {
-            ui.visuals().selection.stroke.color
-        } else if response.hovered() {
-            ui.visuals().strong_text_color()
-        } else {
-            ui.visuals().weak_text_color()
-        };
-        let centre = rect.center();
-        let body =
-            egui::Rect::from_center_size(centre + egui::vec2(0.0, 2.5), egui::vec2(10.0, 7.0));
-        ui.painter().rect_filled(body, 1.5, colour);
-        // The shackle: two legs joined by a half circle. Open, it is
-        // lifted and its left leg stops short of the body.
-        let r = 3.0;
-        let lift = if locked { 0.0 } else { 2.5 };
-        let arc_y = body.top() - 2.0 - lift;
-        let mut points = vec![
-            egui::pos2(centre.x + r, body.top()),
-            egui::pos2(centre.x + r, arc_y),
-        ];
-        for step in 1..12 {
-            let a = std::f32::consts::PI * step as f32 / 12.0;
-            points.push(egui::pos2(centre.x + r * a.cos(), arc_y - r * a.sin()));
-        }
-        points.push(egui::pos2(centre.x - r, arc_y));
-        let left_end = if locked { body.top() } else { arc_y + 1.5 };
-        points.push(egui::pos2(centre.x - r, left_end));
-        ui.painter()
-            .add(egui::Shape::line(points, egui::Stroke::new(1.5, colour)));
+/// A small lock button, `size` wide and high, centred in a slot
+/// `slot_width` wide (the width of the button below it). Locked, it is
+/// filled like a selected button and shows a closed padlock; unlocked,
+/// it shows an open one. Same look as the main window's lock buttons.
+fn lock_button(
+    ui: &mut egui::Ui,
+    locked: bool,
+    slot_width: f32,
+    size: egui::Vec2,
+) -> egui::Response {
+    let (slot, _) = ui.allocate_exact_size(egui::vec2(slot_width, size.y), egui::Sense::hover());
+    let mut button = egui::Button::new("").min_size(size);
+    if locked {
+        button = button.fill(ui.visuals().selection.bg_fill);
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let response = ui.put(egui::Rect::from_center_size(slot.center(), size), button);
+    let colour = if locked || response.hovered() {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    paint_padlock(ui.painter(), response.rect.center(), locked, 0.8, colour);
+    response
+}
+
+/// Paint a padlock about 10 by 13 points (times `scale`) around `centre`,
+/// drawn with shapes as not every font has a padlock character.
+fn paint_padlock(
+    painter: &egui::Painter,
+    centre: egui::Pos2,
+    locked: bool,
+    scale: f32,
+    colour: egui::Color32,
+) {
+    let body = egui::Rect::from_center_size(
+        centre + egui::vec2(0.0, 2.5 * scale),
+        egui::vec2(10.0, 7.0) * scale,
+    );
+    painter.rect_filled(body, 1.5 * scale, colour);
+    // The shackle: two legs joined by a half circle. Open, it is lifted
+    // and its left leg stops short of the body.
+    let r = 3.0 * scale;
+    let lift = if locked { 0.0 } else { 2.0 * scale };
+    let arc_y = body.top() - 1.5 * scale - lift;
+    let mut points = vec![
+        egui::pos2(centre.x + r, body.top()),
+        egui::pos2(centre.x + r, arc_y),
+    ];
+    for step in 1..12 {
+        let a = std::f32::consts::PI * step as f32 / 12.0;
+        points.push(egui::pos2(centre.x + r * a.cos(), arc_y - r * a.sin()));
+    }
+    points.push(egui::pos2(centre.x - r, arc_y));
+    let left_end = if locked {
+        body.top()
+    } else {
+        arc_y + 1.5 * scale
+    };
+    points.push(egui::pos2(centre.x - r, left_end));
+    painter.add(egui::Shape::line(
+        points,
+        egui::Stroke::new(1.4 * scale, colour),
+    ));
 }
 
 fn load_icon() -> Option<egui::IconData> {

@@ -267,10 +267,12 @@ fn sample_app(section: Section) -> NythConfigApp {
     let mut app = NythConfigApp::build(sample_state(), worker, daemon, false);
     app.selected_profile = 1;
     // Profile 4 locked, so the previews show both padlock states.
-    app.profile_lock = roccat_nyth_profile::config::ProfileLock {
-        locked_profile: Some(3),
-        ..Default::default()
-    };
+    app.profile_lock = roccat_nyth_profile::config::ProfileLockWatch::showing(
+        roccat_nyth_profile::config::ProfileLock {
+            locked_profile: Some(3),
+            ..Default::default()
+        },
+    );
     app.load_pending_from_profile();
     app.section = section;
     app.profile_name_buf = std::array::from_fn(|i| {

@@ -8,7 +8,7 @@ use roccat_nyth_hid::protocol::*;
 use crate::daemon::{Call, DaemonLink, Reply};
 use crate::device::{Job, Outcome, TcuOp, Worker};
 use crate::state::{ASSIGNABLE_BUTTON_TYPES, DeviceState, hid_key_name};
-use roccat_nyth_profile::config::ProfileLock;
+use roccat_nyth_profile::config::ProfileLockWatch;
 
 mod advanced;
 mod autoswitch;
@@ -202,9 +202,9 @@ pub struct NythConfigApp {
     name_edit_focus: bool,
     /// Last time the active-profile byte was re-read (indicator refresh poll).
     last_profile_poll: std::time::Instant,
-    /// The profile lock, re-read with the profile poll so a lock set in
-    /// the Mini window or with nythctl shows up here too.
-    profile_lock: ProfileLock,
+    /// The profile lock, re-read whenever its file changes, so a lock set
+    /// in NewNyth Mini shows up here at once (and the other way round).
+    profile_lock: ProfileLockWatch,
     /// Mouse illustrations for the Buttons tab, decoded lazily on first visit.
     tex_nyth_top: Option<egui::TextureHandle>,
     tex_nyth_side: Option<egui::TextureHandle>,
@@ -269,7 +269,7 @@ impl NythConfigApp {
             name_editing: None,
             name_edit_focus: false,
             last_profile_poll: std::time::Instant::now(),
-            profile_lock: ProfileLock::load(),
+            profile_lock: ProfileLockWatch::new(),
             tex_nyth_top: None,
             tex_nyth_side: None,
         }
@@ -477,7 +477,6 @@ impl NythConfigApp {
             return;
         }
         self.last_profile_poll = std::time::Instant::now();
-        self.profile_lock = ProfileLock::load();
         self.submit(Job::PollActiveProfile, Then::Poll);
     }
 
@@ -485,9 +484,8 @@ impl NythConfigApp {
     /// release it when it is the locked one. The daemon moves the mouse
     /// and the profile poll shows the switch.
     fn toggle_profile_lock(&mut self, index: u8, ctx: &egui::Context) {
-        let lock = self.profile_lock.toggled(index);
-        match lock.save() {
-            Ok(()) => {
+        match self.profile_lock.toggle(index) {
+            Ok(lock) => {
                 let msg = match lock.locked_profile {
                     Some(p) => format!(
                         "Profile {} locked: it stays active whatever window is in front",
@@ -495,7 +493,6 @@ impl NythConfigApp {
                     ),
                     None => format!("Profile {} unlocked", index + 1),
                 };
-                self.profile_lock = lock;
                 self.set_status(msg, ctx);
                 self.nudge_daemon(DaemonThen::Quiet);
             }
@@ -744,6 +741,9 @@ impl NythConfigApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
+        // A lock set in NewNyth Mini shows up on the next repaint.
+        self.profile_lock.refresh();
+
         // Follow external profile changes (daemon auto-switch): refresh the
         // sidebar indicator at 1 Hz. The read is throttled internally, the
         // repaint request just keeps the app waking up at that rate.
@@ -820,7 +820,7 @@ impl NythConfigApp {
                 if self.state.connected {
                     // Level with the buttons, below their locks.
                     ui.vertical(|ui| {
-                        ui.add_space(15.0);
+                        ui.add_space(17.0);
                         ui.label(egui::RichText::new("Profile").strong());
                     });
 
@@ -829,8 +829,8 @@ impl NythConfigApp {
                     for i in 0..NYTH_PROFILE_NUM {
                         // Each profile is a column: its lock above its button.
                         ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            let locked = self.profile_lock.locked_profile == Some(i);
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let locked = self.profile_lock.locked_profile() == Some(i);
                             let lock_tip = if locked {
                                 format!(
                                     "Profile {} is locked: auto-switch leaves it active \
@@ -844,7 +844,7 @@ impl NythConfigApp {
                                     i + 1
                                 )
                             };
-                            if crate::widgets::padlock(ui, locked, egui::vec2(30.0, 14.0))
+                            if crate::widgets::lock_button(ui, locked, 30.0, egui::vec2(20.0, 15.0))
                                 .on_hover_text(lock_tip)
                                 .clicked()
                             {
