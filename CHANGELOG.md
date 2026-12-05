@@ -14,7 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   switch to that profile and keep it active whatever window is in
   front; click it again to release it. Switching by hand still works
   while a profile is locked. The lock is kept in `profile_lock.json`
-  and lasts until released, even across restarts.
+  and lasts until released, even across restarts. Both windows warn
+  when the running nythd is too old to apply the lock or is not
+  running.
+- The daemon's D-Bus interface gains a read-only `LockedProfile`
+  property (1-5, or 0 when no profile is locked).
 
 ### Fixed
 

@@ -145,6 +145,8 @@ enum DaemonThen {
     /// The calibration wizard's Start: begin the handshake if the daemon
     /// is running.
     TcuStart,
+    /// A profile was just locked: warn if the daemon will not apply it.
+    LockCheck,
 }
 
 pub struct NythConfigApp {
@@ -354,6 +356,9 @@ impl NythConfigApp {
                     );
                 }
             }
+            (DaemonThen::LockCheck, Reply::LockWarning(Some(warning))) => {
+                self.set_status(warning, ctx);
+            }
             _ => {}
         }
     }
@@ -493,8 +498,12 @@ impl NythConfigApp {
                     ),
                     None => format!("Profile {} unlocked", index + 1),
                 };
+                let locking = lock.locked_profile.is_some();
                 self.set_status(msg, ctx);
                 self.nudge_daemon(DaemonThen::Quiet);
+                if locking {
+                    self.daemon.submit(Call::LockSupport, DaemonThen::LockCheck);
+                }
             }
             Err(e) => self.set_status(format!("Could not save the profile lock: {e}"), ctx),
         }
@@ -844,7 +853,7 @@ impl NythConfigApp {
                                     i + 1
                                 )
                             };
-                            if crate::widgets::lock_button(ui, locked, 30.0, egui::vec2(20.0, 15.0))
+                            if crate::widgets::lock_button(ui, locked, 30.0, egui::vec2(30.0, 15.0))
                                 .on_hover_text(lock_tip)
                                 .clicked()
                             {

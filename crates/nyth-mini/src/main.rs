@@ -115,11 +115,19 @@ impl MiniApp {
     /// the mouse.
     fn toggle_lock(&mut self, index: u8) {
         match self.profile_lock.toggle(index) {
-            Ok(_) => {
-                self.status = None;
-                if let Err(e) = roccat_nyth_profile::daemon_client::notify_config_changed() {
+            Ok(lock) => {
+                let locking = lock.locked_profile.is_some();
+                use roccat_nyth_profile::daemon_client;
+                if let Err(e) = daemon_client::notify_config_changed() {
                     log::warn!("Could not notify the daemon: {e}");
                 }
+                // Short forms of the main window's warnings: this window
+                // is small.
+                self.status = match locking.then(daemon_client::lock_support) {
+                    Some(Some(false)) => Some("nythd is too old: restart it".into()),
+                    Some(None) => Some("nythd is not running".into()),
+                    _ => None,
+                };
             }
             Err(e) => self.status = Some(format!("Error: {e}")),
         }
@@ -199,7 +207,7 @@ impl eframe::App for MiniApp {
                                     i + 1
                                 )
                             };
-                            if lock_button(ui, locked, 34.0, egui::vec2(20.0, 15.0))
+                            if lock_button(ui, locked, 34.0, egui::vec2(34.0, 15.0))
                                 .on_hover_text(lock_tip)
                                 .clicked()
                             {

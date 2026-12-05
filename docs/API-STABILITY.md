@@ -22,6 +22,7 @@ listed in the changelog with migration notes.
 | Method | `OpenGui()`                   | Launch the NewNyth GUI                         |
 | Method | `WindowActivated(string)`     | KWin script notifies the active window class   |
 | Signal | `ProfileChanged(byte)`        | The active profile changed on the device       |
+| Property | `LockedProfile` (byte, read-only) | The locked profile (1-5), 0 when none (added after 1.1.0) |
 
 - Before 1.0, three never-implemented members (`StartCapture`, the
   `AppCaptured` signal and `ProfileDataChangedOutside`) were removed

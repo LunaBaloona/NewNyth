@@ -270,6 +270,7 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     );
     session.announce();
     session.enforce_lock();
+    mirror_lock(&session);
 
     // Watch the config files for changes so edits are picked up even when
     // the D-Bus reload notification never arrives (or the daemon runs
@@ -301,6 +302,7 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
             session.on_bus_profile(state.active_profile);
             if state.config_reload_requested {
                 session.set_configs(Configs::load());
+                mirror_lock(&session);
                 log_configs("Reloaded configs", session.configs());
             }
             if let Some(dbus) = &session.effects().dbus {
@@ -320,6 +322,7 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
         if stamp != config_stamp {
             config_stamp = stamp;
             session.set_configs(Configs::load());
+            mirror_lock(&session);
             log_configs("Config files changed - reloaded", session.configs());
         }
 
@@ -357,6 +360,13 @@ fn run_device_session(running: &Arc<AtomicBool>) -> Result<(), Box<dyn std::erro
     session.shutdown();
 
     Ok(())
+}
+
+/// Show the lock the session applies on D-Bus (`LockedProfile`).
+fn mirror_lock<T: roccat_nyth_hid::transport::Transport>(session: &Session<T, SystemEffects>) {
+    if let Some(dbus) = &session.effects().dbus {
+        dbus.set_locked_profile(session.configs().lock.locked_profile);
+    }
 }
 
 /// Log the parts of the configs that change the daemon's behaviour.
