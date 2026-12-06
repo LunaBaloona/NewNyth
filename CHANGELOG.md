@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Profile lock: a padlock above each profile button, in the
+  configuration window's bottom bar and in NewNyth Mini. Click it to
+  switch to that profile and keep it active whatever window is in
+  front; click it again to release it. It is a hard lock: the other
+  profile buttons are disabled, `nythctl profile set` refuses to
+  switch, and the daemon switches back if the mouse's own profile
+  button moves away. The lock is kept in `profile_lock.json`
+  and lasts until released, even across restarts. Both windows warn
+  when the running nythd is too old to apply the lock or is not
+  running.
+- The daemon's D-Bus interface gains a read-only `LockedProfile`
+  property (1-5, or 0 when no profile is locked).
+
+### Changed
+
+- Auto-apply now applies your edits by themselves: tick it in the bar
+  at the foot of any tab and changes are written to the mouse (or
+  saved) a second after the last one, so there is no need to press
+  Apply. Selecting another profile with edits pending writes them
+  first instead of asking. The switch sits in line with the Apply (or
+  Save) and Revert buttons, centred together on every tab, and is off
+  until you turn it on.
+- The old profile-bar switch is now called "Auto-apply profile": it
+  still makes a profile active on the mouse as soon as you select it.
+  Both switches are kept in `settings.json`.
+- Section titles (the blue card headings on every tab, the Auto-switch
+  profile cards and the profile bar label) are bold and a point larger.
+- The bar at the foot of each tab has a single line above it instead
+  of two.
+
+### Fixed
+
+- Clicking the NewNyth or NewNyth Mini window no longer switches the
+  mouse to the auto-switch default profile: the profile you were using
+  stays active.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

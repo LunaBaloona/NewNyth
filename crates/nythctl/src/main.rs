@@ -551,6 +551,15 @@ fn cmd_profile(action: Option<ProfileAction>, json: bool) -> CmdResult {
         }
         Some(ProfileAction::Set { number }) => {
             let index = profile_index(number)?;
+            if let Some(locked) = roccat_nyth_profile::config::ProfileLock::load().locked_profile
+                && locked != index
+            {
+                return Err(format!(
+                    "Profile {} is locked. Unlock it in NewNyth or NewNyth Mini first.",
+                    locked + 1
+                )
+                .into());
+            }
             nyth.write_active_profile(index)?;
             println!("Switched to profile {number}.");
 

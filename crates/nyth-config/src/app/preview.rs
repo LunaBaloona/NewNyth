@@ -213,7 +213,7 @@ fn simulated_snapshot() -> crate::device::Snapshot {
 }
 
 /// A connected mouse with a realistic auto-switch setup.
-fn sample_state() -> DeviceState {
+pub(super) fn sample_state() -> DeviceState {
     let snapshot = simulated_snapshot();
     use roccat_nyth_profile::config::{AutoSwitchConfig, OpenersConfig, ProfileNames};
     let mut autoswitch = AutoSwitchConfig {
@@ -252,7 +252,7 @@ fn sample_state() -> DeviceState {
 
 /// The window on `section` with the sample setup, its device thread on a
 /// simulated mouse.
-fn sample_app(section: Section) -> NythConfigApp {
+pub(super) fn sample_app(section: Section) -> NythConfigApp {
     let worker: Worker<Then> = Worker::spawn(
         || {
             let mock = roccat_nyth_hid::mock::MockNyth::new();
@@ -266,6 +266,13 @@ fn sample_app(section: Section) -> NythConfigApp {
         crate::daemon::DaemonLink::spawn(|_| crate::daemon::Reply::IsRunning(false), || {});
     let mut app = NythConfigApp::build(sample_state(), worker, daemon, false);
     app.selected_profile = 1;
+    // Profile 4 locked, so the previews show both padlock states.
+    app.profile_lock = roccat_nyth_profile::config::ProfileLockWatch::showing(
+        roccat_nyth_profile::config::ProfileLock {
+            locked_profile: Some(3),
+            ..Default::default()
+        },
+    );
     app.load_pending_from_profile();
     app.section = section;
     app.profile_name_buf = std::array::from_fn(|i| {

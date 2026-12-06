@@ -21,6 +21,8 @@ pub enum Call {
     ConfigChanged,
     /// Is the daemon on the bus?
     IsRunning,
+    /// Does the running daemon apply the profile lock?
+    LockSupport,
 }
 
 /// The answer to a [`Call`].
@@ -28,6 +30,8 @@ pub enum Call {
 pub enum Reply {
     ConfigChanged(Result<(), String>),
     IsRunning(bool),
+    /// What to tell the user about a lock just set, if anything.
+    LockWarning(Option<&'static str>),
 }
 
 /// The real daemon, over the session bus.
@@ -36,6 +40,7 @@ pub fn session_bus(call: Call) -> Reply {
     match call {
         Call::ConfigChanged => Reply::ConfigChanged(daemon_client::notify_config_changed()),
         Call::IsRunning => Reply::IsRunning(daemon_client::daemon_running()),
+        Call::LockSupport => Reply::LockWarning(daemon_client::lock_warning()),
     }
 }
 
@@ -128,6 +133,7 @@ mod tests {
                 match call {
                     Call::ConfigChanged => Reply::ConfigChanged(Err("no bus".into())),
                     Call::IsRunning => Reply::IsRunning(true),
+                    Call::LockSupport => Reply::LockWarning(None),
                 }
             },
             || {},

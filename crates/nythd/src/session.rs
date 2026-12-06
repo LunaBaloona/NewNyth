@@ -15,14 +15,22 @@ use std::path::PathBuf;
 
 use roccat_nyth_hid::transport::Transport;
 use roccat_nyth_profile::NythDevice;
-use roccat_nyth_profile::config::{AppSettings, AutoSwitchConfig, OpenersConfig};
+use roccat_nyth_profile::config::{AppSettings, AutoSwitchConfig, OpenersConfig, ProfileLock};
 
 use crate::dbus_service::NythDbusServer;
 use crate::events::{self, NythEvent};
 
 /// Window classes of our own programs: the GUI reports "newnyth", the
-/// Mini switcher "newnyth-mini". A capture must never bind them.
+/// Mini switcher "newnyth-mini". A capture must never bind them, and
+/// focusing them must never switch the profile: the user opened them to
+/// look at or change the profile they were just using.
 const OWN_WINDOW_CLASSES: [&str; 2] = ["newnyth", "newnyth-mini"];
+
+fn is_own_window(app_class: &str) -> bool {
+    OWN_WINDOW_CLASSES
+        .iter()
+        .any(|own| own.eq_ignore_ascii_case(app_class))
+}
 
 /// Everything the daemon does to the world outside the mouse.
 pub trait Effects {
@@ -92,6 +100,7 @@ pub struct Configs {
     pub openers: OpenersConfig,
     pub autoswitch: AutoSwitchConfig,
     pub settings: AppSettings,
+    pub lock: ProfileLock,
 }
 
 impl Configs {
@@ -100,6 +109,7 @@ impl Configs {
             openers: OpenersConfig::load(),
             autoswitch: AutoSwitchConfig::load(),
             settings: AppSettings::load(),
+            lock: ProfileLock::load(),
         }
     }
 }
@@ -152,8 +162,51 @@ impl<T: Transport, E: Effects> Session<T, E> {
     }
 
     /// Replace the configs (startup, D-Bus reload request, file change).
+    /// A newly set profile lock moves the mouse to the locked profile.
     pub fn set_configs(&mut self, configs: Configs) {
+        let lock_changed = configs.lock.locked_profile != self.configs.lock.locked_profile;
         self.configs = configs;
+        if lock_changed {
+            self.enforce_lock();
+        }
+    }
+
+    /// A lock is a hard lock: when something switched the mouse away
+    /// from the locked profile (its own profile button, or a program
+    /// that does not know about the lock), switch straight back and say
+    /// why. True when it did.
+    fn hold_lock(&mut self) -> bool {
+        let Some(locked) = self.configs.lock.locked_profile else {
+            return false;
+        };
+        if locked == self.current_profile {
+            return false;
+        }
+        log::info!(
+            "Profile lock: profile {} requested, holding profile {}",
+            self.current_profile + 1,
+            locked + 1
+        );
+        self.enforce_lock();
+        self.notify(
+            "Profile locked",
+            &format!("Profile {} stays active until you unlock it", locked + 1),
+        );
+        true
+    }
+
+    /// Move the mouse to the locked profile, if one is locked and the
+    /// mouse is elsewhere. Runs when the lock is set, on connect and
+    /// whenever something switches away from it.
+    pub fn enforce_lock(&mut self) {
+        if let Some(locked) = self.configs.lock.locked_profile
+            && locked != self.current_profile
+        {
+            log::info!("Profile lock: moving to profile {}", locked + 1);
+            if let Err(e) = self.switch_profile(locked) {
+                log::warn!("Profile lock: could not switch: {}", e);
+            }
+        }
     }
 
     /// Show a notification unless the user switched them off. Callers log
@@ -183,6 +236,9 @@ impl<T: Transport, E: Effects> Session<T, E> {
             number
         );
         self.current_profile = number - 1;
+        if self.hold_lock() {
+            return;
+        }
         self.effects.publish_profile(number);
         self.notify("Profile changed", &format!("Profile {number}"));
     }
@@ -190,15 +246,29 @@ impl<T: Transport, E: Effects> Session<T, E> {
     /// The active window changed to `app_class`. Either completes a
     /// pending capture request from the GUI or, with auto-switch on,
     /// moves the mouse to the profile bound to that app (or the default).
+    /// Our own windows and a profile lock leave the profile alone.
     pub fn on_window(&mut self, app_class: &str) {
         let request = self.config_dir.join("capture_request.txt");
         if request.exists() {
-            if !OWN_WINDOW_CLASSES.contains(&app_class) {
+            if !is_own_window(app_class) {
                 log::info!("Captured app class: {}", app_class);
                 let _ = std::fs::create_dir_all(&self.config_dir);
                 let _ = std::fs::write(self.config_dir.join("captured_app.txt"), app_class);
                 let _ = std::fs::remove_file(&request);
             }
+            return;
+        }
+
+        if is_own_window(app_class) {
+            log::trace!("Auto-switch: {} is NewNyth itself, staying put", app_class);
+            return;
+        }
+        if let Some(locked) = self.configs.lock.locked_profile {
+            log::trace!(
+                "Auto-switch: {} ignored, profile {} is locked",
+                app_class,
+                locked + 1
+            );
             return;
         }
 
@@ -240,6 +310,10 @@ impl<T: Transport, E: Effects> Session<T, E> {
         match event {
             NythEvent::ProfileChanged { profile_index } => {
                 self.current_profile = *profile_index;
+                // The mouse's own profile button: a lock holds against it.
+                if self.hold_lock() {
+                    return;
+                }
                 let number = profile_index + 1;
                 log::info!("Profile changed to {}", number);
                 // Keep the D-Bus mirror of the active profile in sync.

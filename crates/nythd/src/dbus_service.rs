@@ -13,6 +13,11 @@
 //! **Signals:**
 //! - `ProfileChanged(byte)` - the active profile changed on the device
 //!
+//! **Properties:**
+//! - `LockedProfile` (byte, read-only) - the profile the daemon holds
+//!   locked (1-5), or 0 when none is. Lets the GUI and Mini check that
+//!   the running daemon knows about the profile lock.
+//!
 //! The interface is deliberately small, because everything exported at
 //! 1.0 must stay stable for all of 1.x (see `docs/API-STABILITY.md`).
 //! `StartCapture`, the `AppCaptured` signal and
@@ -44,6 +49,8 @@ use zbus::{Message, interface};
 pub struct DaemonState {
     pub active_profile: u8,
     pub config_reload_requested: bool,
+    /// The locked profile as the daemon applies it, 1-based; 0 for none.
+    pub locked_profile: u8,
 }
 
 impl DaemonState {
@@ -51,6 +58,7 @@ impl DaemonState {
         Self {
             active_profile,
             config_reload_requested: false,
+            locked_profile: 0,
         }
     }
 }
@@ -105,6 +113,14 @@ impl NythIface {
             let path = crate::window_watcher::active_window_path();
             let _ = std::fs::write(path, &app_class);
         }
+    }
+
+    #[zbus(property, name = "LockedProfile")]
+    async fn locked_profile(&self) -> u8 {
+        self.state
+            .lock()
+            .map(|s| s.locked_profile)
+            .unwrap_or_default()
     }
 
     #[zbus(signal)]
@@ -179,6 +195,14 @@ impl NythDbusServer {
         }
     }
 
+    /// Report the lock the daemon applies (0-based, `None` for none) as
+    /// the `LockedProfile` property.
+    pub fn set_locked_profile(&self, locked: Option<u8>) {
+        if let Ok(mut s) = self.state.lock() {
+            s.locked_profile = locked.map_or(0, |p| p + 1);
+        }
+    }
+
     /// Update the internal active profile tracking (1-based).
     /// Must be called whenever the daemon changes the profile on the device,
     /// otherwise the D-Bus state check will revert the change.
@@ -186,5 +210,39 @@ impl NythDbusServer {
         if let Ok(mut s) = self.state.lock() {
             s.active_profile = profile_number;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs a session bus with `org.roccat.Nyth` free (no nythd
+    /// running), so it is not part of the normal run:
+    /// `cargo test -p nythd locked_profile -- --ignored`.
+    #[test]
+    #[ignore = "needs a session D-Bus with no nythd running"]
+    fn locked_profile_property_reports_the_lock() {
+        let server = NythDbusServer::new(1).expect("session bus");
+        assert_eq!(
+            roccat_nyth_profile::daemon_client::lock_support(),
+            Some(true)
+        );
+        server.set_locked_profile(Some(3));
+        let conn = Connection::session().unwrap();
+        let read = || -> u8 {
+            zbus::blocking::Proxy::new(
+                &conn,
+                "org.roccat.Nyth",
+                "/org/roccat/Nyth",
+                "org.roccat.Nyth",
+            )
+            .unwrap()
+            .get_property("LockedProfile")
+            .unwrap()
+        };
+        assert_eq!(read(), 4);
+        server.set_locked_profile(None);
+        assert_eq!(read(), 0);
     }
 }

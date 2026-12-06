@@ -350,6 +350,71 @@ fn set_value(value: &mut f32, new: f32) -> bool {
     }
 }
 
+/// A small lock button, `size` wide and high, centred in a slot
+/// `slot_width` wide (the width of the button below it). Locked, it is
+/// filled like a selected button and shows a closed padlock; unlocked,
+/// it shows an open one. The padlock is drawn with shapes, as the
+/// bundled font has no padlock character.
+pub fn lock_button(
+    ui: &mut egui::Ui,
+    locked: bool,
+    slot_width: f32,
+    size: egui::Vec2,
+) -> egui::Response {
+    let (slot, _) = ui.allocate_exact_size(egui::vec2(slot_width, size.y), egui::Sense::hover());
+    let mut button = egui::Button::new("").min_size(size);
+    if locked {
+        button = button.fill(ui.visuals().selection.bg_fill);
+    }
+    let response = ui.put(egui::Rect::from_center_size(slot.center(), size), button);
+    let colour = if locked || response.hovered() {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    paint_padlock(ui.painter(), response.rect.center(), locked, 0.8, colour);
+    response
+}
+
+/// Paint a padlock about 10 by 13 points (times `scale`) around `centre`.
+fn paint_padlock(
+    painter: &egui::Painter,
+    centre: egui::Pos2,
+    locked: bool,
+    scale: f32,
+    colour: egui::Color32,
+) {
+    let body = egui::Rect::from_center_size(
+        centre + egui::vec2(0.0, 2.5 * scale),
+        egui::vec2(10.0, 7.0) * scale,
+    );
+    painter.rect_filled(body, 1.5 * scale, colour);
+    // The shackle: two legs joined by a half circle. Open, it is lifted
+    // and its left leg stops short of the body.
+    let r = 3.0 * scale;
+    let lift = if locked { 0.0 } else { 2.0 * scale };
+    let arc_y = body.top() - 1.5 * scale - lift;
+    let mut points = vec![
+        egui::pos2(centre.x + r, body.top()),
+        egui::pos2(centre.x + r, arc_y),
+    ];
+    for step in 1..12 {
+        let a = std::f32::consts::PI * step as f32 / 12.0;
+        points.push(egui::pos2(centre.x + r * a.cos(), arc_y - r * a.sin()));
+    }
+    points.push(egui::pos2(centre.x - r, arc_y));
+    let left_end = if locked {
+        body.top()
+    } else {
+        arc_y + 1.5 * scale
+    };
+    points.push(egui::pos2(centre.x - r, left_end));
+    painter.add(egui::Shape::line(
+        points,
+        egui::Stroke::new(1.4 * scale, colour),
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

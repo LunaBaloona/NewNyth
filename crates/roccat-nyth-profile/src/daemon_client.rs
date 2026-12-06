@@ -72,6 +72,35 @@ pub fn notify_config_changed() -> Result<(), String> {
         .map_err(|e| format!("daemon call failed: {e}"))
 }
 
+/// Whether the running daemon applies the profile lock.
+///
+/// `None` when no daemon is on the bus (the lock waits until one
+/// starts), `Some(false)` when the daemon is a version from before the
+/// lock (it has no `LockedProfile` property and ignores the lock),
+/// `Some(true)` otherwise.
+pub fn lock_support() -> Option<bool> {
+    if !daemon_running() {
+        return None;
+    }
+    let supported = session()
+        .and_then(|conn| daemon(&conn).and_then(|p| p.get_property::<u8>("LockedProfile")))
+        .is_ok();
+    Some(supported)
+}
+
+/// The warning to show after setting a lock, or `None` when the running
+/// daemon applies it.
+pub fn lock_warning() -> Option<&'static str> {
+    match lock_support() {
+        Some(true) => None,
+        Some(false) => Some(
+            "The running nythd is too old to apply the lock: install this \
+             version and restart it (systemctl --user restart nythd)",
+        ),
+        None => Some("nythd is not running, so the lock takes effect once it starts"),
+    }
+}
+
 /// Whether the daemon currently owns its bus name.
 pub fn daemon_running() -> bool {
     let Ok(conn) = session() else {

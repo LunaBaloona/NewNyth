@@ -8,6 +8,7 @@ use roccat_nyth_hid::protocol::*;
 use crate::daemon::{Call, DaemonLink, Reply};
 use crate::device::{Job, Outcome, TcuOp, Worker};
 use crate::state::{ASSIGNABLE_BUTTON_TYPES, DeviceState, hid_key_name};
+use roccat_nyth_profile::config::ProfileLockWatch;
 
 mod advanced;
 mod autoswitch;
@@ -97,7 +98,13 @@ enum After {
     Switch(u8),
     /// Answer to the close guard: quit.
     Quit,
+    /// Auto-apply: a profile was selected while edits were pending; move
+    /// to it once they are written, without the guard dialogue.
+    SwitchNow(u8),
 }
+
+/// How long the GUI waits after the last edit before Auto-apply writes it.
+const AUTO_APPLY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Tag on each device job: what the window does with its outcome.
 enum Then {
@@ -144,6 +151,8 @@ enum DaemonThen {
     /// The calibration wizard's Start: begin the handshake if the daemon
     /// is running.
     TcuStart,
+    /// A profile was just locked: warn if the daemon will not apply it.
+    LockCheck,
 }
 
 pub struct NythConfigApp {
@@ -162,7 +171,18 @@ pub struct NythConfigApp {
     quit_when_idle: bool,
     selected_profile: u8,
     section: Section,
+    /// Selecting a profile also activates it on the mouse (profile bar
+    /// switch, kept in settings.json).
     auto_apply_profile: bool,
+    /// Edits are written (or saved) by themselves a second after the last
+    /// change (action bar switch, kept in settings.json).
+    auto_apply_changes: bool,
+    /// The pending edits as last seen (a fingerprint) and when they last
+    /// changed: Auto-apply waits for them to stay put for a second.
+    edit_stamp: Option<(u64, std::time::Instant)>,
+    /// Fingerprint of the edits Auto-apply last sent, so a failed write
+    /// is not retried until something changes.
+    auto_applied: Option<u64>,
     status_message: Option<(String, f64)>,
     pending_settings: Option<ProfileSettings>,
     settings_dirty: bool,
@@ -201,6 +221,9 @@ pub struct NythConfigApp {
     name_edit_focus: bool,
     /// Last time the active-profile byte was re-read (indicator refresh poll).
     last_profile_poll: std::time::Instant,
+    /// The profile lock, re-read whenever its file changes, so a lock set
+    /// in NewNyth Mini shows up here at once (and the other way round).
+    profile_lock: ProfileLockWatch,
     /// Mouse illustrations for the Buttons tab, decoded lazily on first visit.
     tex_nyth_top: Option<egui::TextureHandle>,
     tex_nyth_side: Option<egui::TextureHandle>,
@@ -235,6 +258,8 @@ impl NythConfigApp {
         daemon: DaemonLink<DaemonThen>,
         loading: bool,
     ) -> Self {
+        let auto_apply_profile = state.app_settings.auto_apply_profile;
+        let auto_apply_changes = state.app_settings.auto_apply_changes;
         Self {
             daemon,
             pending_settings: None,
@@ -246,7 +271,10 @@ impl NythConfigApp {
             quit_when_idle: false,
             selected_profile: 0,
             section: Section::Settings,
-            auto_apply_profile: true,
+            auto_apply_profile,
+            auto_apply_changes,
+            edit_stamp: None,
+            auto_applied: None,
             status_message: None,
             settings_dirty: false,
             buttons_dirty: false,
@@ -265,6 +293,7 @@ impl NythConfigApp {
             name_editing: None,
             name_edit_focus: false,
             last_profile_poll: std::time::Instant::now(),
+            profile_lock: ProfileLockWatch::new(),
             tex_nyth_top: None,
             tex_nyth_side: None,
         }
@@ -348,6 +377,9 @@ impl NythConfigApp {
                          Start it with: systemctl --user start nythd",
                     );
                 }
+            }
+            (DaemonThen::LockCheck, Reply::LockWarning(Some(warning))) => {
+                self.set_status(warning, ctx);
             }
             _ => {}
         }
@@ -447,6 +479,7 @@ impl NythConfigApp {
             After::Switch(target) if self.switch_prompt == Some(target) => {
                 self.perform_profile_switch(target);
             }
+            After::SwitchNow(target) => self.perform_profile_switch(target),
             After::Quit if self.close_prompt => {
                 self.close_prompt = false;
                 self.quitting = true;
@@ -457,6 +490,18 @@ impl NythConfigApp {
     }
 
     fn activate_profile_on_device(&mut self, index: u8) {
+        // A locked profile is a hard lock: nothing else is activated.
+        self.profile_lock.refresh();
+        if let Some(locked) = self.profile_lock.locked_profile()
+            && locked != index
+        {
+            log::info!(
+                "Not activating profile {}: profile {} is locked",
+                index + 1,
+                locked + 1
+            );
+            return;
+        }
         self.submit(Job::Activate(index), Then::Activated);
     }
 
@@ -473,6 +518,30 @@ impl NythConfigApp {
         }
         self.last_profile_poll = std::time::Instant::now();
         self.submit(Job::PollActiveProfile, Then::Poll);
+    }
+
+    /// The lock above profile `index` was clicked: lock that profile, or
+    /// release it when it is the locked one. The daemon moves the mouse
+    /// and the profile poll shows the switch.
+    fn toggle_profile_lock(&mut self, index: u8, ctx: &egui::Context) {
+        match self.profile_lock.toggle(index) {
+            Ok(lock) => {
+                let msg = match lock.locked_profile {
+                    Some(p) => format!(
+                        "Profile {} locked: it stays active whatever window is in front",
+                        p + 1
+                    ),
+                    None => format!("Profile {} unlocked", index + 1),
+                };
+                let locking = lock.locked_profile.is_some();
+                self.set_status(msg, ctx);
+                self.nudge_daemon(DaemonThen::Quiet);
+                if locking {
+                    self.daemon.submit(Call::LockSupport, DaemonThen::LockCheck);
+                }
+            }
+            Err(e) => self.set_status(format!("Could not save the profile lock: {e}"), ctx),
+        }
     }
 
     /// The poll came back. When the device moved on by itself, the viewed
@@ -716,6 +785,9 @@ impl NythConfigApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
+        // A lock set in NewNyth Mini shows up on the next repaint.
+        self.profile_lock.refresh();
+
         // Follow external profile changes (daemon auto-switch): refresh the
         // sidebar indicator at 1 Hz. The read is throttled internally, the
         // repaint request just keeps the app waking up at that rate.
@@ -790,38 +862,93 @@ impl NythConfigApp {
         egui::Panel::bottom("profile_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if self.state.connected {
-                    ui.label(egui::RichText::new("Profile").strong());
+                    // Level with the buttons, below their locks.
+                    ui.vertical(|ui| {
+                        ui.add_space(17.0);
+                        ui.label(crate::theme::section_title("Profile"));
+                    });
 
                     let prev = self.selected_profile;
+                    let mut lock_click = None;
+                    let mut save_then_switch = None;
                     for i in 0..NYTH_PROFILE_NUM {
-                        let btn = if i == self.selected_profile {
-                            egui::Button::new(egui::RichText::new(format!("{}", i + 1)).strong())
-                                .fill(ui.visuals().selection.bg_fill)
-                        } else {
-                            egui::Button::new(format!("{}", i + 1))
-                        };
-                        let tip = match self.state.profile_names.get(i) {
-                            Some(name) => format!("Profile {}: {}", i + 1, name),
-                            None => format!("Profile {}", i + 1),
-                        };
-                        let r = ui.add_sized([30.0, 26.0], btn).on_hover_text(tip);
-                        if r.clicked() && i != self.selected_profile {
-                            if self.settings_dirty || self.buttons_dirty {
-                                // Switching reloads the editor and would
-                                // drop pending edits: ask first. Auto-switch
-                                // edits are global and survive a switch, so
-                                // they do not trigger this prompt.
-                                self.switch_prompt = Some(i);
+                        // Each profile is a column: its lock above its button.
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let locked = self.profile_lock.locked_profile() == Some(i);
+                            let lock_tip = if locked {
+                                format!(
+                                    "Profile {} is locked: auto-switch leaves it active \
+                                 whatever window is in front. Click to unlock.",
+                                    i + 1
+                                )
                             } else {
-                                self.selected_profile = i;
+                                format!(
+                                    "Lock profile {}: switch to it and keep it active \
+                                 whatever window is in front",
+                                    i + 1
+                                )
+                            };
+                            if crate::widgets::lock_button(ui, locked, 30.0, egui::vec2(30.0, 15.0))
+                                .on_hover_text(lock_tip)
+                                .clicked()
+                            {
+                                lock_click = Some(i);
                             }
-                        }
-                        if i == self.state.active_profile {
-                            ui.painter().line_segment(
-                                [r.rect.left_bottom(), r.rect.right_bottom()],
-                                ui.visuals().widgets.active.fg_stroke,
-                            );
-                        }
+                            let btn = if i == self.selected_profile {
+                                egui::Button::new(
+                                    egui::RichText::new(format!("{}", i + 1)).strong(),
+                                )
+                                .fill(ui.visuals().selection.bg_fill)
+                            } else {
+                                egui::Button::new(format!("{}", i + 1))
+                            };
+                            let tip = match self.state.profile_names.get(i) {
+                                Some(name) => format!("Profile {}: {}", i + 1, name),
+                                None => format!("Profile {}", i + 1),
+                            };
+                            // While a profile is locked the others stay
+                            // shut: unlock it (or lock another) first.
+                            let held = self.profile_lock.locked_profile().is_some_and(|l| l != i);
+                            let r = ui
+                                .add_enabled_ui(!held, |ui| ui.add_sized([30.0, 26.0], btn))
+                                .inner
+                                .on_hover_text(tip)
+                                .on_disabled_hover_text(format!(
+                                    "Profile {} is locked: unlock it, or lock this one, to switch",
+                                    self.profile_lock.locked_profile().map_or(0, |l| l + 1)
+                                ));
+                            if r.clicked() && i != self.selected_profile {
+                                if (self.settings_dirty || self.buttons_dirty)
+                                    && self.auto_apply_changes
+                                {
+                                    // Auto-apply: write the edits, then switch.
+                                    save_then_switch = Some(i);
+                                } else if self.settings_dirty || self.buttons_dirty {
+                                    // Switching reloads the editor and would
+                                    // drop pending edits: ask first. Auto-switch
+                                    // edits are global and survive a switch, so
+                                    // they do not trigger this prompt.
+                                    self.switch_prompt = Some(i);
+                                } else {
+                                    self.selected_profile = i;
+                                }
+                            }
+                            if i == self.state.active_profile {
+                                ui.painter().line_segment(
+                                    [r.rect.left_bottom(), r.rect.right_bottom()],
+                                    ui.visuals().widgets.active.fg_stroke,
+                                );
+                            }
+                        });
+                    }
+                    if let Some(i) = lock_click {
+                        self.toggle_profile_lock(i, &ctx);
+                    }
+                    if let Some(i) = save_then_switch
+                        && !self.busy()
+                    {
+                        self.save_step(After::SwitchNow(i), &ctx);
                     }
 
                     if prev != self.selected_profile {
@@ -829,7 +956,15 @@ impl NythConfigApp {
                     }
 
                     ui.separator();
-                    ui.checkbox(&mut self.auto_apply_profile, "Auto-apply");
+                    if ui
+                        .checkbox(&mut self.auto_apply_profile, "Auto-apply profile")
+                        .on_hover_text(
+                            "Make a profile active on the mouse as soon as you select it here",
+                        )
+                        .changed()
+                    {
+                        self.save_auto_apply(&ctx);
+                    }
 
                     if self.auto_apply_profile
                         && prev != self.selected_profile
@@ -841,10 +976,13 @@ impl NythConfigApp {
 
                     if !self.auto_apply_profile
                         && self.selected_profile != self.state.active_profile
-                        && ui.button("Activate on device").clicked()
+                        && self.profile_lock.locked_profile().is_none()
                     {
-                        let idx = self.selected_profile;
-                        self.activate_profile_on_device(idx);
+                        ui.separator();
+                        if ui.button("Activate on device").clicked() {
+                            let idx = self.selected_profile;
+                            self.activate_profile_on_device(idx);
+                        }
                     }
                 } else if !self.loading {
                     ui.colored_label(
@@ -965,7 +1103,7 @@ impl NythConfigApp {
                 // floating at the end of the scroll body. Long card stacks
                 // must stay reachable when the window is short.
                 egui::Panel::bottom("section_actions").show(ui, |ui| {
-                    ui.separator();
+                    // The panel draws its own top line.
                     self.apply_revert_bar(ui, &ctx, true);
                 });
                 egui::ScrollArea::vertical()
@@ -977,7 +1115,7 @@ impl NythConfigApp {
                 // style; the profile cards keep their own width-wrapping
                 // scroll above it and must not be wrapped twice.
                 egui::Panel::bottom("autoswitch_actions").show(ui, |ui| {
-                    ui.separator();
+                    // The panel draws its own top line.
                     self.ui_autoswitch_save_bar(ui, &ctx);
                 });
                 self.ui_section(ui, &ctx);
@@ -992,6 +1130,8 @@ impl NythConfigApp {
         self.ui_import_prompt(&ctx);
         self.ui_switch_confirm(&ctx);
         self.ui_close_confirm(&ctx);
+
+        self.auto_apply_tick(&ctx);
     }
 }
 
@@ -1013,6 +1153,132 @@ impl NythConfigApp {
 
     // ─── Shared apply / revert bar ─────────────────────────────
 
+    /// The bar at the foot of every tab: the Auto-apply switch, the tab's
+    /// Apply (or Save) button and Revert, centred together as one row.
+    /// Both buttons share `enabled`. Returns `(apply_clicked,
+    /// revert_clicked)`.
+    pub(super) fn action_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        enabled: bool,
+        apply_label: &str,
+    ) -> (bool, bool) {
+        let auto_apply = &mut self.auto_apply_changes;
+        let mut toggled = false;
+        // centered_row_fit parks the row on its parent's centre line, so
+        // the parent has to be a centring layout.
+        let clicks = ui
+            .vertical_centered(|ui| {
+                crate::theme::centered_row_fit(ui, |ui| {
+                    toggled |= ui
+                        .checkbox(auto_apply, "Auto-apply")
+                        .on_hover_text(
+                            "Apply your changes by themselves, a second after the last one",
+                        )
+                        .changed();
+                    ui.add_space(8.0);
+                    let apply = ui
+                        .add_enabled(enabled, egui::Button::new(apply_label))
+                        .clicked();
+                    let revert = ui
+                        .add_enabled(enabled, egui::Button::new("Revert"))
+                        .clicked();
+                    (apply, revert)
+                })
+                .inner
+            })
+            .inner;
+        if toggled {
+            let ctx = ui.ctx().clone();
+            self.save_auto_apply(&ctx);
+        }
+        clicks
+    }
+
+    /// Keep both Auto-apply switches in settings.json.
+    fn save_auto_apply(&mut self, ctx: &egui::Context) {
+        self.state.app_settings.auto_apply_changes = self.auto_apply_changes;
+        self.state.app_settings.auto_apply_profile = self.auto_apply_profile;
+        if let Err(e) = self.state.save_settings() {
+            self.set_status(format!("Could not save the Auto-apply setting: {e}"), ctx);
+        }
+        self.edit_stamp = None;
+        self.auto_applied = None;
+    }
+
+    /// A fingerprint of every pending edit, to notice when they change.
+    fn edit_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (
+            self.settings_dirty,
+            self.buttons_dirty,
+            self.autoswitch_dirty,
+        )
+            .hash(&mut h);
+        self.selected_profile.hash(&mut h);
+        if let Some(s) = &self.pending_settings {
+            bytemuck::bytes_of(s).hash(&mut h);
+        }
+        if let Some(b) = &self.pending_buttons {
+            bytemuck::bytes_of(b).hash(&mut h);
+        }
+        if self.autoswitch_dirty {
+            serde_json::to_string(&self.state.autoswitch)
+                .unwrap_or_default()
+                .hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// Auto-apply: once the pending edits have stayed the same for
+    /// `AUTO_APPLY_DELAY` (and no button is held, as during a slider
+    /// drag), write them as Apply or Save would. One write per tick;
+    /// the next pending part follows when the mouse is free again.
+    fn auto_apply_tick(&mut self, ctx: &egui::Context) {
+        if !self.auto_apply_changes
+            || !self.state.connected
+            || !self.has_unsaved()
+            || self.switch_prompt.is_some()
+            || self.close_prompt
+            || self.import_prompt.is_some()
+        {
+            self.edit_stamp = None;
+            return;
+        }
+        let fingerprint = self.edit_fingerprint();
+        let now = std::time::Instant::now();
+        let since = match self.edit_stamp {
+            Some((seen, at)) if seen == fingerprint => now - at,
+            _ => {
+                self.edit_stamp = Some((fingerprint, now));
+                ctx.request_repaint_after(AUTO_APPLY_DELAY);
+                return;
+            }
+        };
+        if since < AUTO_APPLY_DELAY {
+            ctx.request_repaint_after(AUTO_APPLY_DELAY - since);
+            return;
+        }
+        if self.auto_applied == Some(fingerprint) {
+            // Sent already and it did not take (the error is in the
+            // status bar): wait for the next edit.
+            return;
+        }
+        if self.busy() || ctx.input(|i| i.pointer.any_down()) {
+            ctx.request_repaint_after(AUTO_APPLY_DELAY / 4);
+            return;
+        }
+        self.auto_applied = Some(fingerprint);
+        if self.settings_dirty && self.pending_settings.is_some() {
+            self.submit_settings(None);
+        } else if self.buttons_dirty && self.pending_buttons.is_some() {
+            self.submit_buttons(None);
+        } else if self.autoswitch_dirty {
+            self.save_autoswitch_now(ctx);
+        }
+    }
+
     fn apply_revert_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_settings: bool) {
         let dirty = if is_settings {
             self.settings_dirty
@@ -1033,13 +1299,7 @@ impl NythConfigApp {
             "Apply button mappings"
         };
         let busy = self.busy();
-        let (apply_clicked, revert_clicked) = crate::theme::centered_pair_enabled(
-            ui,
-            dirty && !busy,
-            label,
-            dirty && !busy,
-            "Revert",
-        );
+        let (apply_clicked, revert_clicked) = self.action_bar(ui, dirty && !busy, label);
         if apply_clicked {
             if is_settings {
                 self.submit_settings(None);
@@ -1101,6 +1361,10 @@ mod tests {
 }
 
 #[cfg(test)]
+mod auto_apply_tests;
+#[cfg(test)]
 mod daemon_tests;
+#[cfg(test)]
+mod lock_tests;
 #[cfg(test)]
 mod preview;

@@ -22,6 +22,7 @@ fn app(running: bool, nudge: Result<(), String>) -> NythConfigApp {
         move |call| match call {
             Call::IsRunning => Reply::IsRunning(running),
             Call::ConfigChanged => Reply::ConfigChanged(nudge.clone()),
+            Call::LockSupport => Reply::LockWarning((!running).then_some("nythd is not running")),
         },
         || {},
     );
@@ -122,4 +123,26 @@ fn a_pending_nudge_holds_the_quit() {
     assert!(!app.background_work());
     app.nudge_daemon(DaemonThen::Quiet);
     assert!(app.background_work());
+}
+
+#[test]
+fn a_lock_the_daemon_cannot_apply_is_reported() {
+    // The check runs after a lock is saved; toggling here would write the
+    // real lock file, so the call is submitted directly.
+    let ctx = egui::Context::default();
+    let mut app = app(false, Ok(()));
+    app.set_status("Profile 3 locked", &ctx);
+    app.daemon.submit(Call::LockSupport, DaemonThen::LockCheck);
+    settle(&mut app, &ctx);
+    assert_eq!(status(&app), "nythd is not running");
+
+    let mut app = self::app(true, Ok(()));
+    app.set_status("Profile 3 locked", &ctx);
+    app.daemon.submit(Call::LockSupport, DaemonThen::LockCheck);
+    settle(&mut app, &ctx);
+    assert_eq!(
+        status(&app),
+        "Profile 3 locked",
+        "a daemon that applies it: no warning"
+    );
 }

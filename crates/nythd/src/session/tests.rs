@@ -511,6 +511,90 @@ fn autoswitch_follows_a_profile_button_press() {
     assert_eq!(s.take_fx(), [Fx::Publish(3)]);
 }
 
+#[test]
+fn focusing_newnyth_keeps_the_current_profile() {
+    // In firefox (profile 3), then the user clicks the NewNyth window:
+    // the default profile must not take over.
+    let dir = TempDir::new("autoswitch-own");
+    let mut s = session_with(&dir, 0, autoswitch_configs(Some(0)));
+    s.on_window("firefox");
+    s.take_fx();
+    s.mock().take_ops();
+
+    s.on_window("newnyth");
+    s.on_window("NewNyth-Mini");
+    assert_eq!(s.current_profile(), 2);
+    assert!(s.mock().ops().is_empty());
+    assert!(s.take_fx().is_empty());
+
+    // Another unlisted app still uses the default.
+    s.on_window("kate");
+    assert_eq!(s.current_profile(), 0);
+}
+
+// ── Profile lock ────────────────────────────────────────────────────
+
+fn locked(mut configs: Configs, index: u8) -> Configs {
+    configs.lock.locked_profile = Some(index);
+    configs
+}
+
+#[test]
+fn setting_a_lock_moves_the_mouse_and_holds_it_against_windows() {
+    let dir = TempDir::new("lock");
+    let mut s = session_with(&dir, 0, autoswitch_configs(Some(0)));
+
+    s.set_configs(locked(autoswitch_configs(Some(0)), 3));
+    assert_eq!(s.mock().active_profile(), 3);
+    assert_eq!(s.take_fx(), [Fx::Publish(4)]);
+
+    s.mock().take_ops();
+    s.on_window("firefox");
+    s.on_window("kate");
+    assert_eq!(s.current_profile(), 3);
+    assert!(s.mock().ops().is_empty());
+    assert!(s.take_fx().is_empty());
+
+    // A hard lock: the mouse's own profile button is undone at once.
+    s.mock().set_active_profile(1);
+    s.handle_event(&NythEvent::ProfileChanged { profile_index: 1 });
+    assert_eq!(s.mock().active_profile(), 3);
+    assert_eq!(s.current_profile(), 3);
+    assert_eq!(
+        s.take_fx(),
+        [
+            Fx::Publish(4),
+            notify(
+                "Profile locked",
+                "Profile 4 stays active until you unlock it"
+            )
+        ]
+    );
+
+    // So is a switch from a program that does not know about the lock.
+    s.mock().set_active_profile(0);
+    s.on_bus_profile(1);
+    assert_eq!(s.mock().active_profile(), 3);
+    assert_eq!(s.current_profile(), 3);
+    s.take_fx();
+
+    // Released: auto-switching is back.
+    s.set_configs(autoswitch_configs(Some(0)));
+    s.on_window("firefox");
+    assert_eq!(s.current_profile(), 2);
+}
+
+#[test]
+fn a_lock_found_on_connect_is_applied() {
+    let dir = TempDir::new("lock-connect");
+    let mut s = session_with(&dir, 0, locked(Configs::default(), 4));
+    s.enforce_lock();
+    assert_eq!(s.mock().active_profile(), 4);
+    assert_eq!(s.take_fx(), [Fx::Publish(5)]);
+    s.enforce_lock();
+    assert!(s.take_fx().is_empty(), "already there");
+}
+
 // ── Window capture for the GUI ──────────────────────────────────────
 
 #[test]

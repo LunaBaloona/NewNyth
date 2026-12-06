@@ -22,6 +22,7 @@ listed in the changelog with migration notes.
 | Method | `OpenGui()`                   | Launch the NewNyth GUI                         |
 | Method | `WindowActivated(string)`     | KWin script notifies the active window class   |
 | Signal | `ProfileChanged(byte)`        | The active profile changed on the device       |
+| Property | `LockedProfile` (byte, read-only) | The locked profile (1-5), 0 when none (added after 1.1.0) |
 
 - Before 1.0, three never-implemented members (`StartCapture`, the
   `AppCaptured` signal and `ProfileDataChangedOutside`) were removed
@@ -50,8 +51,8 @@ listed in the changelog with migration notes.
 ## Config files
 
 - Location: `$XDG_CONFIG_HOME/newnyth/` (default `~/.config/newnyth/`).
-- Files: `openers.json`, `autoswitch.json`, `profile_names.json` and
-  `settings.json`.
+- Files: `openers.json`, `autoswitch.json`, `profile_names.json`,
+  `settings.json` and `profile_lock.json`.
 - Every file carries a `"version"` field. A file without the field is
   read as version `1`. Readers must ignore fields they do not know
   (NewNyth itself does), so hand-added keys survive round trips only

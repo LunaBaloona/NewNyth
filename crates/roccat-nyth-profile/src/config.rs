@@ -3,9 +3,10 @@
 //! Reads and writes the JSON files under `~/.config/newnyth/`:
 //! `openers.json` (per-profile, per-button launch commands),
 //! `autoswitch.json` (window app class to profile bindings),
-//! `profile_names.json` (display names) and `settings.json` (app
-//! preferences such as the desktop notification switch). The daemon
-//! reads them all, the GUI and nythctl write them.
+//! `profile_names.json` (display names), `settings.json` (app
+//! preferences such as the desktop notification switch) and
+//! `profile_lock.json` (the profile lock). The daemon reads them all,
+//! the GUI, the Mini window and nythctl write them.
 //!
 //! Every file carries a `version` field (absent counts as 1), so a
 //! later format change can migrate old files instead of failing to
@@ -353,7 +354,8 @@ pub fn settings_path() -> PathBuf {
 /// a switch that only silences the popups is friendlier than a
 /// systemd override.
 ///
-/// Stored as JSON: `{"version": 1, "notifications": true}`.
+/// Stored as JSON: `{"version": 1, "notifications": true,
+/// "auto_apply_changes": false, "auto_apply_profile": true}`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppSettings {
     /// File format version; files without the field load as
@@ -364,8 +366,17 @@ pub struct AppSettings {
     /// on, matching the behaviour before the switch existed.
     #[serde(default = "default_notifications_on")]
     pub notifications: bool,
+    /// The GUI writes edits to the mouse (or saves them) by itself, a
+    /// second after the last change. Default off.
+    #[serde(default)]
+    pub auto_apply_changes: bool,
+    /// Selecting a profile in the GUI's profile bar also makes it the
+    /// active profile on the mouse. Default on.
+    #[serde(default = "default_notifications_on")]
+    pub auto_apply_profile: bool,
 }
 
+/// Default for the switches that start out on.
 fn default_notifications_on() -> bool {
     true
 }
@@ -375,6 +386,8 @@ impl Default for AppSettings {
         Self {
             version: CONFIG_FORMAT_VERSION,
             notifications: true,
+            auto_apply_changes: false,
+            auto_apply_profile: true,
         }
     }
 }
@@ -392,9 +405,158 @@ impl AppSettings {
     }
 }
 
+// ────────────── Profile lock ─────────────────────────────────────────────────
+
+/// Path to the profile-lock file.
+pub fn profile_lock_path() -> PathBuf {
+    config_dir().join("profile_lock.json")
+}
+
+/// The profile lock: while a profile is locked, the daemon moves the
+/// mouse to it and keeps it there, whatever window is in front. It is a
+/// hard lock: the GUI and Mini disable the other profile buttons,
+/// nythctl refuses to switch, and the daemon switches back if anything
+/// else (the mouse's own profile button) moves away. Its own file, so
+/// saving the auto-switch settings can never undo a lock set from
+/// another window.
+///
+/// Stored as JSON: `{"version": 1, "locked_profile": 3}` (0-based).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProfileLock {
+    /// File format version; files without the field load as
+    /// [`CONFIG_FORMAT_VERSION`].
+    #[serde(default = "default_config_version")]
+    pub version: u32,
+    /// The locked profile (0-4), or `None` when nothing is locked.
+    #[serde(default)]
+    pub locked_profile: Option<u8>,
+}
+
+impl Default for ProfileLock {
+    fn default() -> Self {
+        Self {
+            version: CONFIG_FORMAT_VERSION,
+            locked_profile: None,
+        }
+    }
+}
+
+impl ProfileLock {
+    /// Load from disk. A missing or invalid file means no lock, and an
+    /// out-of-range profile is ignored.
+    pub fn load() -> Self {
+        let mut lock: Self = load_json(&profile_lock_path(), "profile lock");
+        lock.locked_profile = lock
+            .locked_profile
+            .filter(|p| *p < roccat_nyth_hid::protocol::NYTH_PROFILE_NUM);
+        lock
+    }
+
+    /// Save to disk atomically. Creates the config directory if needed.
+    pub fn save(&self) -> Result<(), String> {
+        save_json(self, &profile_lock_path())
+    }
+
+    /// The lock after a click on profile `index`'s lock: locks it, or
+    /// releases it when it is the locked one.
+    pub fn toggled(&self, index: u8) -> Self {
+        Self {
+            version: CONFIG_FORMAT_VERSION,
+            locked_profile: if self.locked_profile == Some(index) {
+                None
+            } else {
+                Some(index)
+            },
+        }
+    }
+}
+
+/// Keeps a [`ProfileLock`] in step with its file, so every window shows
+/// the same lock. [`ProfileLockWatch::refresh`] only re-reads the file
+/// when it changed, so windows can call it on every repaint.
+#[derive(Debug, Clone, Default)]
+pub struct ProfileLockWatch {
+    lock: ProfileLock,
+    /// Modification time and length of the file last read; `None` when
+    /// it did not exist.
+    stamp: Option<(Option<std::time::SystemTime>, u64)>,
+    loaded: bool,
+}
+
+impl ProfileLockWatch {
+    /// The current lock, read from disk.
+    pub fn new() -> Self {
+        let mut watch = Self::default();
+        watch.refresh();
+        watch
+    }
+
+    /// Show `lock` and ignore the file until it changes (previews).
+    pub fn showing(lock: ProfileLock) -> Self {
+        Self {
+            lock,
+            stamp: lock_file_stamp(),
+            loaded: true,
+        }
+    }
+
+    pub fn lock(&self) -> &ProfileLock {
+        &self.lock
+    }
+
+    pub fn locked_profile(&self) -> Option<u8> {
+        self.lock.locked_profile
+    }
+
+    /// Re-read the file if another program changed it. True when the
+    /// lock changed.
+    pub fn refresh(&mut self) -> bool {
+        let stamp = lock_file_stamp();
+        if self.loaded && stamp == self.stamp {
+            return false;
+        }
+        self.stamp = stamp;
+        self.loaded = true;
+        let lock = ProfileLock::load();
+        let changed = lock != self.lock;
+        self.lock = lock;
+        changed
+    }
+
+    /// Lock profile `index`, or release it when it is the locked one,
+    /// starting from what the file says now, and save.
+    pub fn toggle(&mut self, index: u8) -> Result<&ProfileLock, String> {
+        self.refresh();
+        let lock = self.lock.toggled(index);
+        lock.save()?;
+        self.lock = lock;
+        self.stamp = lock_file_stamp();
+        Ok(&self.lock)
+    }
+}
+
+fn lock_file_stamp() -> Option<(Option<std::time::SystemTime>, u64)> {
+    std::fs::metadata(profile_lock_path())
+        .ok()
+        .map(|m| (m.modified().ok(), m.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_lock_toggles_and_parses() {
+        let none = ProfileLock::default();
+        assert_eq!(none.toggled(3).locked_profile, Some(3));
+        assert_eq!(none.toggled(3).toggled(3).locked_profile, None);
+        assert_eq!(none.toggled(3).toggled(1).locked_profile, Some(1));
+        let parsed: ProfileLock = serde_json::from_str(r#"{"locked_profile": 2}"#).unwrap();
+        assert_eq!(parsed.locked_profile, Some(2));
+        assert_eq!(parsed.version, CONFIG_FORMAT_VERSION);
+        let empty: ProfileLock = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.locked_profile, None);
+    }
 
     #[test]
     fn profile_for_app_matches_case_insensitively() {
@@ -560,12 +722,18 @@ mod tests {
         assert!(AppSettings::default().notifications);
         let fresh: AppSettings = serde_json::from_str("{}").unwrap();
         assert!(fresh.notifications);
+        // Files from before the Auto-apply switches: changes wait for
+        // Apply, selecting a profile still activates it.
+        assert!(!fresh.auto_apply_changes);
+        assert!(fresh.auto_apply_profile);
 
         let dir = scratch_dir("settings");
         let path = dir.join("settings.json");
         let off = AppSettings {
             version: CONFIG_FORMAT_VERSION,
             notifications: false,
+            auto_apply_changes: true,
+            auto_apply_profile: false,
         };
         save_json(&off, &path).unwrap();
         let back: AppSettings =

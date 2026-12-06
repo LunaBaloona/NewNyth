@@ -21,13 +21,14 @@ assertions.
    (e.g. `top_down(Align::Center)` or a card body); egui centres each
    direct item at its natural width. Wrapping it in a horizontal row is
    what breaks it (rule 2).
-4. Two widgets that must hug the centre line (the Apply/Save pair, the
-   Revert bar) use `theme::centered_pair_enabled`: each widget gets its
+4. Two widgets that must hug the centre line (dialogue answers such as
+   Keep/Revert) use `theme::centered_pair_enabled`: each widget gets its
    own half-width strip anchored at the centre, so the pair stays
    symmetric about the centre line at any font scale no matter how wide
    either label is.
 5. Rows of arbitrary content (DPI chips, sensitivity sliders, radio
-   rows) use `theme::centered_row_fit`. It measures the row in a
+   rows, and the action bar at the foot of every tab: Auto-apply,
+   Apply or Save, Revert) use `theme::centered_row_fit`. It measures the row in a
    throwaway child ui placed 1e6 px to the right (outside the clip
    rect, so it is never visible and no pointer can ever land on it),
    then re-adds the same row in a strip of exactly the measured width,
