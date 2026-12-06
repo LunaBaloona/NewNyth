@@ -1037,7 +1037,7 @@ impl NythConfigApp {
                 // floating at the end of the scroll body. Long card stacks
                 // must stay reachable when the window is short.
                 egui::Panel::bottom("section_actions").show(ui, |ui| {
-                    ui.separator();
+                    // The panel draws its own top line.
                     self.apply_revert_bar(ui, &ctx, true);
                 });
                 egui::ScrollArea::vertical()
@@ -1049,7 +1049,7 @@ impl NythConfigApp {
                 // style; the profile cards keep their own width-wrapping
                 // scroll above it and must not be wrapped twice.
                 egui::Panel::bottom("autoswitch_actions").show(ui, |ui| {
-                    ui.separator();
+                    // The panel draws its own top line.
                     self.ui_autoswitch_save_bar(ui, &ctx);
                 });
                 self.ui_section(ui, &ctx);

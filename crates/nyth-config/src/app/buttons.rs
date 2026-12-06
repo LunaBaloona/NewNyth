@@ -181,7 +181,9 @@ impl NythConfigApp {
         };
         let buttons = &mut lent;
 
-        ui.separator();
+        // The pinned panel draws its own top line; a separator here
+        // would double it.
+        ui.add_space(4.0);
 
         // ── Detail editor for selected button ───────
         self.ui_button_detail(ui, buttons);
