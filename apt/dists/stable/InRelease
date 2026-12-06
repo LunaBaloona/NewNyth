@@ -5,7 +5,7 @@ Origin: NewNyth
 Label: NewNyth
 Suite: stable
 Codename: stable
-Date: Sun, 06 Dec 2026 03:03:36 UTC
+Date: Sun, 06 Dec 2026 03:04:24 UTC
 Architectures: amd64
 Components: main
 Description: NewNyth Linux driver packages for Debian and Ubuntu
@@ -23,15 +23,15 @@ SHA256:
  fd8ef8c5b4bb5c110a5a0daca62e8f5059f54b43afd05334fe7f92fe057c0015 148 main/binary-amd64/Release
 -----BEGIN PGP SIGNATURE-----
 
-iQGzBAEBCgAdFiEEJP5lDJMZchhAuBVFjUSE4JyJtyAFAmsU0IgACgkQjUSE4JyJ
-tyCS4Av/bBGSmq/4Xz/9cf2YLFs8HItEmXvlKaSoxlSORqlLOd9AyGHvl4qVxAJ4
-4W1HtUmbQdMboSD1ZFRULkcKGRsl+IHDdOvCNK5soag6ugpBkzaTWQkD9y2Ejfba
-nf6fnnQDFVLdBBa0h9aK4k1ZoOralhVHFAbdoYSE/8Y58McRK3J8ejb9mN2gr2vt
-oR2RdPSOrVARA20iCWMa1eTpAfx1DHu2+UjZyVKatp1rVRqO9meCnxW+i3GJfkQo
-dii2RtY3UWUNNuNAhArIR8tnAHAPp92vD3Osi/lI7mv1CUpYNY4E8jw+D+0DkQzO
-8Mpr7t7nnyVNvuTp/TqYp0vQf+7TlAB4IZfr7vo4GTffyC+OQddB38Txv1w3l7eF
-Am/eUNF78KQqr5hXs4CgJKS3WoI/+mKZiDRCXBpZ0eXEeAKvr+KbVihq5SM/WDDc
-rpqX3hMZsTaIkmDGb8iEW+eKPt0Ztyod9Vc1Fl38+nEryrPl8EycVLpJ0KaVt047
-4+ryDB27
-=8NAv
+iQGzBAEBCgAdFiEEJP5lDJMZchhAuBVFjUSE4JyJtyAFAmsU0LkACgkQjUSE4JyJ
+tyDxEAv+L8jo0enN6FzxQywA+Oya6sVWYFXSjxCvvAHw0ObyllSGHTrxoMMJ6N+V
+am4JGvClx0rXkFuztKwTsiIn49/oo4kSVRQsdq21JkiKO2EhRjLd/aPCWPXdeHIC
+f8+9BqvQQJXbZEsIr8XBeqLadB6QtUxynhwZ5KfHhe8y+jDyBccHmBkYuWjSzkfv
+SWHr8Y0RZGXfQZC5EXYRAfIlCitAvsE9wIKRffoMLTcVt22pbQyIOH9P390h7ihp
+GGW1kw38pj7AnC/NgkxdxGrAwOg7rScNKzmAPDRHGewBhjubU2B3D73iid4SGS/L
+gvoRnl1a6IKQRnE9mZyegjib8H83vOfnE9AyWOc3FlpShe1QXVy6kN9BnnrYskVt
+Yetq8FQRRISBCQQiYOUCtQNcCAHrO6GZadg8w/8Djkg4jOTo0OPXS+cMiG9GqC8M
+29gdiyacN5by59CtF09xmwV2eJD4Y10wt1nUrtHcOnZ91xg7+xZmmLzoYd7AUT3t
+qjr1UPJZ
+=2wxt
 -----END PGP SIGNATURE-----
