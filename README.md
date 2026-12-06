@@ -339,7 +339,7 @@ All stored under `~/.config/newnyth/`:
 | `openers.json` | Commands launched by "Open application" button presses |
 | `autoswitch.json` | Profile auto-switch rules |
 | `profile_names.json` | Display names for the five profiles (typed in the GUI) |
-| `settings.json` | App preferences (desktop notifications switch) |
+| `settings.json` | App preferences (desktop notifications, the two Auto-apply switches) |
 | `profile_lock.json` | The locked profile, if any (set with the padlocks) |
 | `kwin_watcher.js` | KWin window tracker script (auto-generated) |
 | `active_window.txt` | Current window class (written by daemon) |

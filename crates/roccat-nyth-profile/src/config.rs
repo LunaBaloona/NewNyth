@@ -354,7 +354,8 @@ pub fn settings_path() -> PathBuf {
 /// a switch that only silences the popups is friendlier than a
 /// systemd override.
 ///
-/// Stored as JSON: `{"version": 1, "notifications": true}`.
+/// Stored as JSON: `{"version": 1, "notifications": true,
+/// "auto_apply_changes": false, "auto_apply_profile": true}`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppSettings {
     /// File format version; files without the field load as
@@ -365,8 +366,17 @@ pub struct AppSettings {
     /// on, matching the behaviour before the switch existed.
     #[serde(default = "default_notifications_on")]
     pub notifications: bool,
+    /// The GUI writes edits to the mouse (or saves them) by itself, a
+    /// second after the last change. Default off.
+    #[serde(default)]
+    pub auto_apply_changes: bool,
+    /// Selecting a profile in the GUI's profile bar also makes it the
+    /// active profile on the mouse. Default on.
+    #[serde(default = "default_notifications_on")]
+    pub auto_apply_profile: bool,
 }
 
+/// Default for the switches that start out on.
 fn default_notifications_on() -> bool {
     true
 }
@@ -376,6 +386,8 @@ impl Default for AppSettings {
         Self {
             version: CONFIG_FORMAT_VERSION,
             notifications: true,
+            auto_apply_changes: false,
+            auto_apply_profile: true,
         }
     }
 }
@@ -708,12 +720,18 @@ mod tests {
         assert!(AppSettings::default().notifications);
         let fresh: AppSettings = serde_json::from_str("{}").unwrap();
         assert!(fresh.notifications);
+        // Files from before the Auto-apply switches: changes wait for
+        // Apply, selecting a profile still activates it.
+        assert!(!fresh.auto_apply_changes);
+        assert!(fresh.auto_apply_profile);
 
         let dir = scratch_dir("settings");
         let path = dir.join("settings.json");
         let off = AppSettings {
             version: CONFIG_FORMAT_VERSION,
             notifications: false,
+            auto_apply_changes: true,
+            auto_apply_profile: false,
         };
         save_json(&off, &path).unwrap();
         let back: AppSettings =

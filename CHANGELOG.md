@@ -22,9 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The Auto-apply switch moved from the profile bar to the bar above
-  it, in line with the Apply (or Save) and Revert buttons. The three
-  are centred together, the same on every tab.
+- Auto-apply now applies your edits by themselves: tick it in the bar
+  at the foot of any tab and changes are written to the mouse (or
+  saved) a second after the last one, so there is no need to press
+  Apply. Selecting another profile with edits pending writes them
+  first instead of asking. The switch sits in line with the Apply (or
+  Save) and Revert buttons, centred together on every tab, and is off
+  until you turn it on.
+- The old profile-bar switch is now called "Auto-apply profile": it
+  still makes a profile active on the mouse as soon as you select it.
+  Both switches are kept in `settings.json`.
 - Section titles (the blue card headings on every tab, the Auto-switch
   profile cards and the profile bar label) are bold and a point larger.
 - The bar at the foot of each tab has a single line above it instead

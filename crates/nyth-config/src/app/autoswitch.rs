@@ -460,6 +460,23 @@ impl NythConfigApp {
             });
     }
 
+    /// Save the auto-switch settings and tell the daemon (Save button and
+    /// Auto-apply).
+    pub(super) fn save_autoswitch_now(&mut self, ctx: &egui::Context) {
+        match self.state.save_autoswitch() {
+            Ok(()) => {
+                self.autoswitch_dirty = false;
+                // Tell the daemon to reload config. If the nudge
+                // fails the daemon still picks the file up via its
+                // mtime watch, but say so instead of staying quiet.
+                self.nudge_daemon(DaemonThen::Report {
+                    saved: "Auto-switch settings saved",
+                });
+            }
+            Err(e) => self.set_status(format!("Error saving: {}", e), ctx),
+        }
+    }
+
     pub(super) fn ui_autoswitch_save_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         // Buttons hug the centre line of the pinned bottom strip (theme
         // half-strip trick); the unsaved-changes note sits centred above.
@@ -471,18 +488,7 @@ impl NythConfigApp {
         let (save_clicked, revert_clicked) =
             self.action_bar(ui, self.autoswitch_dirty, "Save auto-switch settings");
         if save_clicked {
-            match self.state.save_autoswitch() {
-                Ok(()) => {
-                    self.autoswitch_dirty = false;
-                    // Tell the daemon to reload config. If the nudge
-                    // fails the daemon still picks the file up via its
-                    // mtime watch, but say so instead of staying quiet.
-                    self.nudge_daemon(DaemonThen::Report {
-                        saved: "Auto-switch settings saved",
-                    });
-                }
-                Err(e) => self.set_status(format!("Error saving: {}", e), ctx),
-            }
+            self.save_autoswitch_now(ctx);
         }
         if revert_clicked {
             self.state.autoswitch = roccat_nyth_profile::config::AutoSwitchConfig::load();

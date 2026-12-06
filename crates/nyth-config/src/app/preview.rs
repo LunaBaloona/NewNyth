@@ -213,7 +213,7 @@ fn simulated_snapshot() -> crate::device::Snapshot {
 }
 
 /// A connected mouse with a realistic auto-switch setup.
-fn sample_state() -> DeviceState {
+pub(super) fn sample_state() -> DeviceState {
     let snapshot = simulated_snapshot();
     use roccat_nyth_profile::config::{AutoSwitchConfig, OpenersConfig, ProfileNames};
     let mut autoswitch = AutoSwitchConfig {
@@ -252,7 +252,7 @@ fn sample_state() -> DeviceState {
 
 /// The window on `section` with the sample setup, its device thread on a
 /// simulated mouse.
-fn sample_app(section: Section) -> NythConfigApp {
+pub(super) fn sample_app(section: Section) -> NythConfigApp {
     let worker: Worker<Then> = Worker::spawn(
         || {
             let mock = roccat_nyth_hid::mock::MockNyth::new();
