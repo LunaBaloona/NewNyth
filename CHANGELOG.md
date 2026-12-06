@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-06
+
 ### Added
 
 - Profile lock: a padlock above each profile button, in the
@@ -382,7 +384,8 @@ config file formats - is frozen for all of 1.x
   Wayland app auto-switch and Arch packaging. Earlier history was not
   tracked in a changelog.
 
-[Unreleased]: https://github.com/LunaBaloona/NewNyth/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/LunaBaloona/NewNyth/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/LunaBaloona/NewNyth/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/LunaBaloona/NewNyth/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/LunaBaloona/NewNyth/compare/v0.9.4...v1.0.0
 [0.9.4]: https://github.com/LunaBaloona/NewNyth/compare/v0.9.3...v0.9.4
