@@ -171,9 +171,33 @@ impl<T: Transport, E: Effects> Session<T, E> {
         }
     }
 
+    /// A lock is a hard lock: when something switched the mouse away
+    /// from the locked profile (its own profile button, or a program
+    /// that does not know about the lock), switch straight back and say
+    /// why. True when it did.
+    fn hold_lock(&mut self) -> bool {
+        let Some(locked) = self.configs.lock.locked_profile else {
+            return false;
+        };
+        if locked == self.current_profile {
+            return false;
+        }
+        log::info!(
+            "Profile lock: profile {} requested, holding profile {}",
+            self.current_profile + 1,
+            locked + 1
+        );
+        self.enforce_lock();
+        self.notify(
+            "Profile locked",
+            &format!("Profile {} stays active until you unlock it", locked + 1),
+        );
+        true
+    }
+
     /// Move the mouse to the locked profile, if one is locked and the
-    /// mouse is elsewhere. Runs when the lock is set and on connect;
-    /// switching by hand afterwards is left alone.
+    /// mouse is elsewhere. Runs when the lock is set, on connect and
+    /// whenever something switches away from it.
     pub fn enforce_lock(&mut self) {
         if let Some(locked) = self.configs.lock.locked_profile
             && locked != self.current_profile
@@ -212,6 +236,9 @@ impl<T: Transport, E: Effects> Session<T, E> {
             number
         );
         self.current_profile = number - 1;
+        if self.hold_lock() {
+            return;
+        }
         self.effects.publish_profile(number);
         self.notify("Profile changed", &format!("Profile {number}"));
     }
@@ -283,6 +310,10 @@ impl<T: Transport, E: Effects> Session<T, E> {
         match event {
             NythEvent::ProfileChanged { profile_index } => {
                 self.current_profile = *profile_index;
+                // The mouse's own profile button: a lock holds against it.
+                if self.hold_lock() {
+                    return;
+                }
                 let number = profile_index + 1;
                 log::info!("Profile changed to {}", number);
                 // Keep the D-Bus mirror of the active profile in sync.

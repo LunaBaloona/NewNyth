@@ -413,10 +413,12 @@ pub fn profile_lock_path() -> PathBuf {
 }
 
 /// The profile lock: while a profile is locked, the daemon moves the
-/// mouse to it and auto-switching leaves it there, whatever window is
-/// in front. Switching by hand (mouse button, GUI, Mini, nythctl)
-/// still works. Its own file, so saving the auto-switch settings can
-/// never undo a lock set from another window.
+/// mouse to it and keeps it there, whatever window is in front. It is a
+/// hard lock: the GUI and Mini disable the other profile buttons,
+/// nythctl refuses to switch, and the daemon switches back if anything
+/// else (the mouse's own profile button) moves away. Its own file, so
+/// saving the auto-switch settings can never undo a lock set from
+/// another window.
 ///
 /// Stored as JSON: `{"version": 1, "locked_profile": 3}` (0-based).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -490,6 +490,18 @@ impl NythConfigApp {
     }
 
     fn activate_profile_on_device(&mut self, index: u8) {
+        // A locked profile is a hard lock: nothing else is activated.
+        self.profile_lock.refresh();
+        if let Some(locked) = self.profile_lock.locked_profile()
+            && locked != index
+        {
+            log::info!(
+                "Not activating profile {}: profile {} is locked",
+                index + 1,
+                locked + 1
+            );
+            return;
+        }
         self.submit(Job::Activate(index), Then::Activated);
     }
 
@@ -895,7 +907,17 @@ impl NythConfigApp {
                                 Some(name) => format!("Profile {}: {}", i + 1, name),
                                 None => format!("Profile {}", i + 1),
                             };
-                            let r = ui.add_sized([30.0, 26.0], btn).on_hover_text(tip);
+                            // While a profile is locked the others stay
+                            // shut: unlock it (or lock another) first.
+                            let held = self.profile_lock.locked_profile().is_some_and(|l| l != i);
+                            let r = ui
+                                .add_enabled_ui(!held, |ui| ui.add_sized([30.0, 26.0], btn))
+                                .inner
+                                .on_hover_text(tip)
+                                .on_disabled_hover_text(format!(
+                                    "Profile {} is locked: unlock it, or lock this one, to switch",
+                                    self.profile_lock.locked_profile().map_or(0, |l| l + 1)
+                                ));
                             if r.clicked() && i != self.selected_profile {
                                 if (self.settings_dirty || self.buttons_dirty)
                                     && self.auto_apply_changes
@@ -954,6 +976,7 @@ impl NythConfigApp {
 
                     if !self.auto_apply_profile
                         && self.selected_profile != self.state.active_profile
+                        && self.profile_lock.locked_profile().is_none()
                     {
                         ui.separator();
                         if ui.button("Activate on device").clicked() {
@@ -1341,5 +1364,7 @@ mod tests {
 mod auto_apply_tests;
 #[cfg(test)]
 mod daemon_tests;
+#[cfg(test)]
+mod lock_tests;
 #[cfg(test)]
 mod preview;

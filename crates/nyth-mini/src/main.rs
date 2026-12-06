@@ -91,6 +91,14 @@ impl MiniApp {
     }
 
     fn switch_profile(&mut self, index: u8) {
+        // A locked profile is a hard lock: nothing else is activated.
+        self.profile_lock.refresh();
+        if let Some(locked) = self.profile_lock.locked_profile()
+            && locked != index
+        {
+            self.status = Some(format!("Profile {} is locked", locked + 1));
+            return;
+        }
         match NythDevice::open_first() {
             Ok(nyth) => match nyth.write_active_profile(index) {
                 Ok(()) => {
@@ -227,7 +235,15 @@ impl eframe::App for MiniApp {
                                 Some(name) => format!("Profile {}: {}", i + 1, name),
                                 None => format!("Profile {}", i + 1),
                             };
-                            let response = ui.add_sized([34.0, 28.0], btn);
+                            // While a profile is locked the others stay
+                            // shut: unlock it (or lock another) first.
+                            let held = self
+                                .profile_lock
+                                .locked_profile()
+                                .is_some_and(|l| l != i);
+                            let response = ui
+                                .add_enabled_ui(!held, |ui| ui.add_sized([34.0, 28.0], btn))
+                                .inner;
                             // Tooltip ABOVE the button: egui's default
                             // placement hangs below the cursor, which
                             // crowds this tiny window. Same show/hide

@@ -12,8 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Profile lock: a padlock above each profile button, in the
   configuration window's bottom bar and in NewNyth Mini. Click it to
   switch to that profile and keep it active whatever window is in
-  front; click it again to release it. Switching by hand still works
-  while a profile is locked. The lock is kept in `profile_lock.json`
+  front; click it again to release it. It is a hard lock: the other
+  profile buttons are disabled, `nythctl profile set` refuses to
+  switch, and the daemon switches back if the mouse's own profile
+  button moves away. The lock is kept in `profile_lock.json`
   and lasts until released, even across restarts. Both windows warn
   when the running nythd is too old to apply the lock or is not
   running.

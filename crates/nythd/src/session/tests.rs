@@ -555,13 +555,28 @@ fn setting_a_lock_moves_the_mouse_and_holds_it_against_windows() {
     assert!(s.mock().ops().is_empty());
     assert!(s.take_fx().is_empty());
 
-    // A reload with the same lock does not move a hand-switched mouse back.
+    // A hard lock: the mouse's own profile button is undone at once.
     s.mock().set_active_profile(1);
     s.handle_event(&NythEvent::ProfileChanged { profile_index: 1 });
+    assert_eq!(s.mock().active_profile(), 3);
+    assert_eq!(s.current_profile(), 3);
+    assert_eq!(
+        s.take_fx(),
+        [
+            Fx::Publish(4),
+            notify(
+                "Profile locked",
+                "Profile 4 stays active until you unlock it"
+            )
+        ]
+    );
+
+    // So is a switch from a program that does not know about the lock.
+    s.mock().set_active_profile(0);
+    s.on_bus_profile(1);
+    assert_eq!(s.mock().active_profile(), 3);
+    assert_eq!(s.current_profile(), 3);
     s.take_fx();
-    s.set_configs(locked(autoswitch_configs(Some(0)), 3));
-    assert_eq!(s.current_profile(), 1);
-    assert!(s.take_fx().is_empty());
 
     // Released: auto-switching is back.
     s.set_configs(autoswitch_configs(Some(0)));
