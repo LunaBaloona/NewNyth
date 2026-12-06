@@ -196,9 +196,20 @@ impl NythConfigApp {
                                             });
                                         let lines = 1
                                             + usize::from(!editing && custom_name.is_some());
-                                        let block_h = lines as f32
-                                            * ui.fonts_mut(|f| f.row_height(&font_id))
-                                            + (lines - 1) as f32 * ui.spacing().item_spacing.y;
+                                        // The title line uses the larger
+                                        // section style, the name line body text.
+                                        let title_font = ui
+                                            .style()
+                                            .text_styles
+                                            .get(&crate::theme::section_style())
+                                            .cloned()
+                                            .unwrap_or_else(|| font_id.clone());
+                                        let title_h =
+                                            ui.fonts_mut(|f| f.row_height(&title_font));
+                                        let body_h = ui.fonts_mut(|f| f.row_height(&font_id));
+                                        let block_h = title_h
+                                            + (lines - 1) as f32
+                                                * (body_h + ui.spacing().item_spacing.y);
                                         let pad =
                                             ((ui.max_rect().height() - block_h) * 0.5).max(0.0);
                                         ui.add_space(pad);
@@ -210,11 +221,10 @@ impl NythConfigApp {
                                             // spilling over the header bar.
                                             ui.add(
                                                 egui::Label::new(
-                                                    egui::RichText::new(format!(
+                                                    crate::theme::section_title(format!(
                                                         "Mouse Profile {}",
                                                         profile_idx + 1
-                                                    ))
-                                                    .strong(),
+                                                    )),
                                                 )
                                                 .halign(egui::Align::Center)
                                                 .truncate(),
@@ -236,13 +246,9 @@ impl NythConfigApp {
                                         ui.with_layout(
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
-                                                ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "Mouse Profile {}:",
-                                                        profile_idx + 1
-                                                    ))
-                                                    .strong(),
-                                                );
+                                                ui.label(crate::theme::section_title(
+                                                    format!("Mouse Profile {}:", profile_idx + 1),
+                                                ));
                                                 let resp = ui.add(
                                                     egui::TextEdit::singleline(&mut name_buf)
                                                         .hint_text("no name"),

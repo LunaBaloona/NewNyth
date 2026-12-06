@@ -69,6 +69,22 @@ const HEADER_HEIGHT_TALL: f32 = 46.0;
 /// carries a widget (room for one small icon button plus a margin).
 const HEADER_LEFT_W: f32 = 34.0;
 
+/// The font family name of Ubuntu Bold.
+const BOLD_FAMILY: &str = "bold";
+
+/// The text style of section titles: card headers, the Auto-switch
+/// profile cards and the profile bar label.
+pub fn section_style() -> egui::TextStyle {
+    egui::TextStyle::Name("section".into())
+}
+
+/// A section title: accent blue, bold, a point larger than body text.
+pub fn section_title(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text)
+        .strong()
+        .text_style(section_style())
+}
+
 /// Apply fonts and colours to the given context. Call once at startup,
 /// before any widgets are drawn.
 pub fn apply(ctx: &egui::Context) {
@@ -92,6 +108,13 @@ fn load_fonts(ctx: &egui::Context) {
         .or_default();
     proportional.insert(0, "ubuntu".to_owned());
     proportional.insert(1, "ubuntu_bold".to_owned());
+    // A bold family for section titles ([`section_title`]): Ubuntu Bold
+    // first, then the regular fallbacks for anything it lacks.
+    let mut bold = vec!["ubuntu_bold".to_owned()];
+    bold.extend(proportional.iter().filter(|f| *f != "ubuntu_bold").cloned());
+    fonts
+        .families
+        .insert(egui::FontFamily::Name(BOLD_FAMILY.into()), bold);
     // Monospace (paths, key names) stays on egui's built-in Hack.
     ctx.set_fonts(fonts);
 }
@@ -153,6 +176,15 @@ fn apply_colors(ctx: &egui::Context) {
         ..Default::default()
     };
 
+    // Section titles: bold and a point larger than body text.
+    let body = style
+        .text_styles
+        .get(&egui::TextStyle::Body)
+        .map_or(12.5, |f| f.size);
+    style.text_styles.insert(
+        section_style(),
+        egui::FontId::new(body + 1.0, egui::FontFamily::Name(BOLD_FAMILY.into())),
+    );
     ctx.set_style_of(egui::Theme::Dark, style);
 }
 
@@ -416,7 +448,7 @@ fn card_inner<R>(
                 Some(draw_header) => draw_header(&mut title_ui),
                 None => {
                     title_ui.add(
-                        egui::Label::new(egui::RichText::new(title).strong())
+                        egui::Label::new(section_title(title))
                             .halign(egui::Align::Center)
                             // One line, ever: a title that cannot fit the
                             // band is ellipsised rather than wrapped onto

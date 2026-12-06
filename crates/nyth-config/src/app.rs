@@ -830,7 +830,7 @@ impl NythConfigApp {
                     // Level with the buttons, below their locks.
                     ui.vertical(|ui| {
                         ui.add_space(17.0);
-                        ui.label(egui::RichText::new("Profile").strong());
+                        ui.label(crate::theme::section_title("Profile"));
                     });
 
                     let prev = self.selected_profile;

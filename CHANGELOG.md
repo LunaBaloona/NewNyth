@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Auto-apply switch moved from the profile bar to the bar above
   it, in line with the Apply (or Save) and Revert buttons. The three
   are centred together, the same on every tab.
+- Section titles (the blue card headings on every tab, the Auto-switch
+  profile cards and the profile bar label) are bold and a point larger.
+- The bar at the foot of each tab has a single line above it instead
+  of two.
 
 ### Fixed
 
