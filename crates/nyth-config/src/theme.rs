@@ -10,7 +10,7 @@
 //! default; it is also the family the original Swarm era loved on Linux.
 //!
 //! The positioning and alignment rules this module encodes (centring,
-//! truncation, header band geometry, and the egui 0.37 quirks behind
+//! truncation, header band geometry, and the egui quirks behind
 //! them) are recorded in `docs/GUI-LAYOUT.md`. Read it before adding
 //! or changing any layout helper here.
 

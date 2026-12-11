@@ -37,7 +37,7 @@ impl NythConfigApp {
     ) {
         let Some(tex) = tex else { return };
         let avail_w = ui.available_width();
-        let size = tex.size_vec2();
+        let size = tex.resolution_vec2();
         let scale = (avail_w / size.x)
             .min(max_h / size.y)
             .min(1.0)
