@@ -7,6 +7,13 @@ updates:
     schedule:
       interval: "weekly"
     groups:
+      # egui and eframe must move together (eframe pins its own egui), so
+      # every update of the pair, breaking or not, comes as one PR.
+      # Listed first: a dependency joins the first group that matches.
+      egui:
+        patterns:
+          - "egui"
+          - "eframe"
       # Bundle low-risk updates into one PR; majors come through individually.
       non-breaking:
         patterns:
