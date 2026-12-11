@@ -410,7 +410,7 @@ cargo clippy
 cargo fmt --all
 ```
 
-The binaries will be at `target/release/`. Minimum Rust version: **1.95** (required by `eframe 0.37`).
+The binaries will be at `target/release/`. Minimum Rust version: **1.95** (required by `eframe 0.38`).
 
 ### Contributing
 

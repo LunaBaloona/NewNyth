@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The configuration window and NewNyth Mini now use egui 0.38 (from
+  0.37). Text rows draw about a pixel taller; nothing else should look
+  different. Building from source still needs Rust 1.95.
+
 ## [1.2.1] - 2026-12-11
 
 ### Security
