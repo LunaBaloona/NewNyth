@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-11
+
+### Security
+
+- Updated serde_json to 1.0.157, which fixes three advisories in the
+  version 1.2.0 shipped with (RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
+  RUSTSEC-2026-0659). The most serious lets deeply nested JSON overflow
+  the stack. NewNyth reads JSON from config backups and profile files,
+  which may come from other people, so updating is recommended.
+
+### Changed
+
+- Dependency updates: serde 1.0.230 (1.0.229 was withdrawn by its
+  author) and jiff 1.1.1.
+- The security audit in CI now runs cargo-audit directly instead of a
+  GitHub Action that GitHub had deprecated.
+
 ## [1.2.0] - 2026-12-06
 
 ### Added
@@ -384,7 +401,8 @@ config file formats - is frozen for all of 1.x
   Wayland app auto-switch and Arch packaging. Earlier history was not
   tracked in a changelog.
 
-[Unreleased]: https://github.com/LunaBaloona/NewNyth/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/LunaBaloona/NewNyth/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/LunaBaloona/NewNyth/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/LunaBaloona/NewNyth/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/LunaBaloona/NewNyth/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/LunaBaloona/NewNyth/compare/v0.9.4...v1.0.0
