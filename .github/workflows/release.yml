@@ -5,9 +5,11 @@ name: Release
 #   newnyth-<v>-x86_64-linux.tar.gz   (tarball + install-prebuilt.sh)
 #   newnyth_<v>-1_amd64.deb           (Debian 13 / Ubuntu 24.04+)
 #   newnyth-<v>-1.x86_64.rpm          (Fedora / RHEL / openSUSE)
+#   newnyth-<v>-1-x86_64.pkg.tar.zst (Arch Linux and derivatives)
 #   SHA256SUMS.txt
-# Arch stays on its own channel: the tagged checkout is what makepkg /
-# (future) AUR builds from — no prebuilt binary needed there.
+# The Arch package comes from a second job that runs makepkg with the
+# repository's PKGBUILD inside an Arch Linux container, so it links
+# against current Arch libraries rather than the Ubuntu baseline.
 
 on:
   push:
@@ -88,3 +90,52 @@ jobs:
               --draft
           fi
           gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
+
+  arch:
+    # Runs after the release job so the draft release and its
+    # SHA256SUMS.txt already exist when this job adds to them.
+    needs: release
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - name: Install build dependencies
+        # git must be present before checkout so the build sees a real
+        # repository (build.rs stamps the commit into --version).
+        run: |
+          pacman -Syu --noconfirm --needed git github-cli rust \
+            libxkbcommon wayland libx11 mesa fontconfig \
+            libnotify xdg-user-dirs xdg-utils
+
+      - uses: actions/checkout@v7
+
+      - name: Build the package
+        # makepkg refuses to run as root. The tests already ran in the
+        # release job, so the check() step is skipped here.
+        run: |
+          git config --system --add safe.directory '*'
+          useradd --create-home builder
+          chown -R builder: "$GITHUB_WORKSPACE"
+          runuser -u builder -- makepkg --nocheck
+
+      - name: Upload the package and its checksum
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          PKG="newnyth-${VERSION}-1-x86_64.pkg.tar.zst"
+          if [ ! -f "$PKG" ]; then
+            echo "::error::makepkg did not produce $PKG"
+            ls -l ./*.pkg.tar.zst || true
+            exit 1
+          fi
+          mkdir -p sums
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            -p SHA256SUMS.txt --dir sums --clobber
+          # Replace any line for this package left by an earlier run of
+          # this job alone, then add the current checksum.
+          { grep -v "  $PKG\$" sums/SHA256SUMS.txt || true; sha256sum -- "$PKG"; } \
+            > sums/SHA256SUMS.new
+          mv sums/SHA256SUMS.new sums/SHA256SUMS.txt
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            "$PKG" sums/SHA256SUMS.txt --clobber
