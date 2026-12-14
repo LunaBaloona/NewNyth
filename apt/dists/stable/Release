@@ -2,19 +2,19 @@ Origin: NewNyth
 Label: NewNyth
 Suite: stable
 Codename: stable
-Date: Fri, 11 Dec 2026 12:29:58 UTC
+Date: Mon, 14 Dec 2026 16:01:11 UTC
 Architectures: amd64
 Components: main
 Description: NewNyth Linux driver packages for Debian and Ubuntu
 MD5Sum:
- 0de48bb13ca608b994569b76ca424cea 1431 main/binary-amd64/Packages
- 00b4a85bb1ecc6120d2ec399ef4def18 859 main/binary-amd64/Packages.gz
+ ab3b47d41d6d24f7378a1f3cbebb5d2b 1431 main/binary-amd64/Packages
+ 7b723fef2d8e3650147f9bfd68bcfbb6 860 main/binary-amd64/Packages.gz
  4fc80b19d3dc856d78a857fd19544eba 148 main/binary-amd64/Release
 SHA1:
- 3f5db50fc6487d0f9f41b99844d9841bcc3e759b 1431 main/binary-amd64/Packages
- 2d1261f1bd28ae385103f9b296d3635f3e3e3880 859 main/binary-amd64/Packages.gz
+ 192852588ba18dd481d943e7f9be7512bc66de7f 1431 main/binary-amd64/Packages
+ bff60cc4d5912d941b33a316c03c04d04099e69a 860 main/binary-amd64/Packages.gz
  216760939082cb4fb12734cca8c8816e9e2f1ab1 148 main/binary-amd64/Release
 SHA256:
- ac03b3fdc1cb6c57e496326120b2764b39b33ebe500aad1fe4d4bbcf28951d97 1431 main/binary-amd64/Packages
- 60fcd46514a5787d5bf0f3859315f6ae9838395def9dc6f0386b9591a4973493 859 main/binary-amd64/Packages.gz
+ f95bf051f94f433b41c0dfb8577ed96fff0d46b3ea8521e82915092bcf6cac2a 1431 main/binary-amd64/Packages
+ 842ed5320bc6cd8e5c684229c798a5a26962eb51c1a09e5cf0174fd883e0a5dd 860 main/binary-amd64/Packages.gz
  fd8ef8c5b4bb5c110a5a0daca62e8f5059f54b43afd05334fe7f92fe057c0015 148 main/binary-amd64/Release

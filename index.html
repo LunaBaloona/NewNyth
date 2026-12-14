@@ -14,9 +14,8 @@
 <body>
 <h1>NewNyth package repositories</h1>
 <p>
-  apt and dnf channels for the <a href="https://github.com/LunaBaloona/NewNyth">NewNyth</a>
-  Roccat Nyth driver. Arch Linux uses the PKGBUILD from the repository;
-  every release also ships standalone
+  apt, dnf and pacman channels for the <a href="https://github.com/LunaBaloona/NewNyth">NewNyth</a>
+  Roccat Nyth driver. Every release also ships standalone
   <a href="https://github.com/LunaBaloona/NewNyth/releases/latest">packages</a>.
 </p>
 
@@ -34,9 +33,19 @@ sudo curl -fsSL https://lunabaloona.github.io/NewNyth/dnf/newnyth.repo -o /etc/y
 sudo dnf install newnyth
 </pre>
 
+<h2>Arch Linux and derivatives (pacman)</h2>
+<pre>
+curl -fsSL https://lunabaloona.github.io/NewNyth/newnyth.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 24FE650C9319721840B815458D4484E09C89B720
+printf '\n[newnyth]\nServer = https://lunabaloona.github.io/NewNyth/pacman/$arch\n' |
+  sudo tee -a /etc/pacman.conf
+sudo pacman -Syu newnyth
+</pre>
+
 <p>
-  Repository metadata is GPG-signed; packages are authenticated by the
-  checksums inside the signed manifests. Signing key fingerprint:
+  Repository metadata is GPG-signed; apt and dnf packages are
+  authenticated by the checksums inside the signed manifests, and pacman
+  packages carry their own signatures. Signing key fingerprint:
   <code>8D4484E09C89B720</code>
   (<a href="https://lunabaloona.github.io/NewNyth/newnyth.asc">public key</a>).
 </p>
