@@ -32,7 +32,7 @@ fn apply_textures(textures: &mut HashMap<TextureId, Texture>, delta: &TexturesDe
     for (id, patches) in &delta.set {
         for patch in patches {
             let ImageData::Color(image) = &patch.image;
-            let [w, h] = image.size;
+            let [w, h] = image.resolution();
             match patch.pos {
                 None => {
                     textures.insert(
@@ -40,7 +40,7 @@ fn apply_textures(textures: &mut HashMap<TextureId, Texture>, delta: &TexturesDe
                         Texture {
                             w,
                             h,
-                            px: image.pixels.clone(),
+                            px: image.pixels().to_vec(),
                         },
                     );
                 }
@@ -50,7 +50,7 @@ fn apply_textures(textures: &mut HashMap<TextureId, Texture>, delta: &TexturesDe
                     };
                     for y in 0..h {
                         for x in 0..w {
-                            t.px[(y0 + y) * t.w + x0 + x] = image.pixels[y * w + x];
+                            t.px[(y0 + y) * t.w + x0 + x] = image.pixels()[y * w + x];
                         }
                     }
                 }

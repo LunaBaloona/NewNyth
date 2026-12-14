@@ -61,6 +61,8 @@ install -Dm644 "$SRCDIR/systemd/roccat.sysusers" \
     "%{buildroot}/usr/lib/sysusers.d/roccat.conf"
 install -Dm644 "$SRCDIR/systemd/nythd.service" \
     "%{buildroot}/usr/lib/systemd/user/nythd.service"
+install -Dm755 "$SRCDIR/packaging/nythd-user-service" \
+    "%{buildroot}/usr/lib/newnyth/nythd-user-service"
 install -Dm644 "$SRCDIR/assets/newnyth.png" \
     "%{buildroot}/usr/share/icons/hicolor/128x128/apps/newnyth.png"
 install -Dm644 "$SRCDIR/LICENSE" \
@@ -82,15 +84,29 @@ install -Dm644 "$SRCDIR/packaging/io.github.LunaBaloona.NewNythMini.appdata.xml"
 /usr/bin/udevadm trigger 2>/dev/null || :
 touch --no-create /usr/share/icons/hicolor 2>/dev/null || :
 gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || :
+# $1 is 1 on a first install, 2 or more on an upgrade.
 if [ $1 -eq 1 ]; then
+    /usr/lib/newnyth/nythd-user-service install || :
+else
+    /usr/lib/newnyth/nythd-user-service upgrade || :
+fi
+if [ $1 -eq 1 ]; then
+    echo ""
     echo ">>> Desktop (logind) sessions get device access through the"
     echo ">>> udev rule's uaccess tag. From a TTY or over SSH, grant"
     echo ">>> yourself the group instead:"
     echo ">>>   sudo usermod -aG roccat \$USER"
     echo ">>> (then log out and back in)."
     echo ""
-    echo ">>> Start the event daemon:"
+    echo ">>> If nythd was not started above, start the event daemon with:"
     echo ">>>   systemctl --user enable --now nythd"
+fi
+
+%preun
+# $1 is 0 on removal (not upgrade): stop nythd and drop its enable link
+# while the unit still exists.
+if [ $1 -eq 0 ]; then
+    /usr/lib/newnyth/nythd-user-service remove || :
 fi
 
 %postun
@@ -109,6 +125,7 @@ gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || :
 /usr/lib/udev/rules.d/70-roccat-nyth.rules
 /usr/lib/sysusers.d/roccat.conf
 /usr/lib/systemd/user/nythd.service
+/usr/lib/newnyth/nythd-user-service
 /usr/share/applications/io.github.LunaBaloona.NewNyth.desktop
 /usr/share/applications/io.github.LunaBaloona.NewNythMini.desktop
 /usr/share/metainfo/io.github.LunaBaloona.NewNyth.appdata.xml

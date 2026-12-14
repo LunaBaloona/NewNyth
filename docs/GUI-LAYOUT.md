@@ -1,9 +1,10 @@
-# GUI Layout Guide (egui 0.37)
+# GUI Layout Guide (egui 0.38)
 
 Rules proven while polishing the NewNyth GUI in November 2026 (the rounds
 that produced the centred cards, pinned action bars and two-line profile
 headers). Every statement below was verified against egui 0.37 behaviour
-in the running app, not just against its docs. Future GUI work should
+in the running app, not just against its docs, and the layout test suite
+confirmed them again after the move to egui 0.38. Future GUI work should
 follow these, and the planned headless layout test should encode them as
 assertions.
 
@@ -46,7 +47,7 @@ assertions.
 
 ## Text
 
-7. `egui::Label` has no `vertical_align` in 0.37. Vertical centring of
+7. `egui::Label` has no `vertical_align` (still true in 0.38). Vertical centring of
    text comes from the layout: a horizontal layout with cross-align
    `Align::Center` draws single-line labels on the row's middle line.
 8. `Label::truncate()` sets `WrapMode::Truncate`, which forces
@@ -58,7 +59,7 @@ assertions.
    the lines as separate labels and pad the block manually:
    `pad = (bar_h - lines * row_height - item_spacing.y * (lines - 1)) / 2`,
    applied with `ui.add_space(pad)`. Row height comes from
-   `ui.fonts_mut(|f| f.row_height(&font_id))`; 0.37 needs the mutable
+   `ui.fonts_mut(|f| f.row_height(&font_id))`; egui needs the mutable
    fonts handle for this call.
 10. `RichText::strong()` paints with `widgets.active.fg_stroke`, which
     the theme sets to `ACCENT`; `RichText::weak()` paints dim grey;

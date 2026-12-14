@@ -12,7 +12,7 @@ members = [
 [workspace.package]
 version = "1.2.1"
 edition = "2024"
-# eframe/egui 0.37 is what forces this MSRV (its own rust-version is 1.95).
+# eframe/egui 0.38 is what forces this MSRV (its own rust-version is 1.95).
 rust-version = "1.95"
 license = "GPL-2.0-or-later"
 # Note: cargo 1.100 warns about unused `workspace.package` fields. Only the
@@ -38,11 +38,11 @@ jiff = { version = "1", default-features = false, features = ["std", "tz-system"
 # preserve_order: JSON output (nythctl --json, change lists) keeps the
 # documented field order instead of sorting keys.
 serde_json = { version = "1", features = ["preserve_order"] }
-eframe = "0.37"
+eframe = "0.38"
 # Only here to enable egui's monochrome emoji fallback fonts, which the UI
 # relies on for its text-glyph icons (gear, lightbulb, mouse, refresh): they
 # became opt-in after eframe 0.30, and eframe does not re-export the feature.
-egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 
 [profile.release]
 lto = "thin"

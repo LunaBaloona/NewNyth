@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 #
-# Build the signed apt and dnf distribution channels that are published
+# Build the signed apt, dnf and pacman distribution channels that are published
 # to the gh-pages branch (https://lunabaloona.github.io/NewNyth/).
 #
 # usage: scripts/build-distro-repos.sh <packages-dir> <pages-dir>
 #
 #   packages-dir  input directory holding release assets: files named
-#                 newnyth_<v>-1_amd64.deb and newnyth-<v>-1.x86_64.rpm
-#                 for one or more releases (all published releases at once;
-#                 both repository formats are rebuilt from scratch).
-#   pages-dir     output directory for the pages tree. Any existing apt/
-#                 and dnf/ content in it is replaced, so the result always
-#                 mirrors exactly the packages handed in.
+#                 newnyth_<v>-1_amd64.deb, newnyth-<v>-1.x86_64.rpm and
+#                 newnyth-<v>-1-x86_64.pkg.tar.zst for one or more releases
+#                 (all published releases at once; every repository format
+#                 is rebuilt from scratch).
+#   pages-dir     output directory for the pages tree. Any existing apt/,
+#                 dnf/ and pacman/ content in it is replaced, so the result
+#                 always mirrors exactly the packages handed in.
 #
 # Required environment:
 #   GNUPGHOME       GnuPG home directory holding the repo signing key
@@ -23,6 +24,10 @@
 #                   (reprepro) run unattended.
 #   NEWNYTH_PAGES_URL
 #                   base URL of the published pages site.
+#
+# The pacman repository needs repo-add (pacman's own tool). Where it is not
+# installed, as on the Ubuntu runner, it runs in an archlinux container
+# through docker instead.
 set -euo pipefail
 
 PKG_DIR=${1:?usage: build-distro-repos.sh <packages-dir> <pages-dir>}
@@ -66,10 +71,18 @@ gpg --batch --yes --export "$KEY_FPR" > "$PAGES_DIR/newnyth.gpg"
 shopt -s nullglob
 DEBS=("$PKG_DIR"/newnyth_*_amd64.deb)
 RPMS=("$PKG_DIR"/newnyth-*.x86_64.rpm)
-if [ ${#DEBS[@]} -eq 0 ] && [ ${#RPMS[@]} -eq 0 ]; then
-  echo "build-distro-repos: no .deb or .rpm assets found in $PKG_DIR" >&2
+ARCHPKGS=("$PKG_DIR"/newnyth-*-x86_64.pkg.tar.zst)
+if [ ${#DEBS[@]} -eq 0 ] && [ ${#RPMS[@]} -eq 0 ] && [ ${#ARCHPKGS[@]} -eq 0 ]; then
+  echo "build-distro-repos: no .deb, .rpm or .pkg.tar.zst assets found in $PKG_DIR" >&2
   exit 1
 fi
+
+# Detached signature with the repo key (binary, as pacman expects .sig).
+sign_detached() {
+  gpg --batch --yes --pinentry-mode loopback \
+    ${NEWNYTH_GPG_PASSPHRASE_FILE:+--passphrase-file "$NEWNYTH_GPG_PASSPHRASE_FILE"} \
+    --local-user "$KEY_FPR" --detach-sign --output "$1.sig" "$1"
+}
 
 # --- apt repository (reprepro) -------------------------------------------------
 APT_DIR=$PAGES_DIR/apt
@@ -140,6 +153,36 @@ gpgkey=$PAGES_URL/newnyth.asc
 EOF
 fi
 
+# --- pacman repository (repo-add) -----------------------------------------------
+PAC_DIR=$PAGES_DIR/pacman/x86_64
+rm -rf "$PAGES_DIR/pacman"
+if [ ${#ARCHPKGS[@]} -gt 0 ]; then
+  mkdir -p "$PAC_DIR"
+  # A pacman database lists one version per package, so only the newest
+  # release goes in; older ones stay downloadable from the Releases page.
+  newest=$(printf '%s\n' "${ARCHPKGS[@]}" | sort -V | tail -n 1)
+  pkg=$(basename "$newest")
+  cp "$newest" "$PAC_DIR/$pkg"
+  # The package signature sits beside the package; repo-add embeds it in
+  # the database and pacman also fetches it, so SigLevel = Required works.
+  sign_detached "$PAC_DIR/$pkg"
+  if command -v repo-add > /dev/null; then
+    (cd "$PAC_DIR" && repo-add --quiet newnyth.db.tar.gz "$pkg")
+  else
+    docker run --rm --user "$(id -u):$(id -g)" -v "$PAC_DIR:/repo" -w /repo \
+      archlinux:base repo-add --quiet newnyth.db.tar.gz "$pkg"
+  fi
+  # repo-add makes newnyth.db and newnyth.files symlinks; GitHub Pages
+  # does not serve symlinks, so replace them with real copies.
+  for name in db files; do
+    rm -f "$PAC_DIR/newnyth.$name"
+    cp "$PAC_DIR/newnyth.$name.tar.gz" "$PAC_DIR/newnyth.$name"
+    sign_detached "$PAC_DIR/newnyth.$name"
+    cp "$PAC_DIR/newnyth.$name.sig" "$PAC_DIR/newnyth.$name.tar.gz.sig"
+  done
+  rm -f "$PAC_DIR"/*.old "$PAC_DIR"/*.old.sig
+fi
+
 # --- landing page ---------------------------------------------------------------
 cat > "$PAGES_DIR/index.html" <<EOF
 <!doctype html>
@@ -158,9 +201,8 @@ cat > "$PAGES_DIR/index.html" <<EOF
 <body>
 <h1>NewNyth package repositories</h1>
 <p>
-  apt and dnf channels for the <a href="https://github.com/LunaBaloona/NewNyth">NewNyth</a>
-  Roccat Nyth driver. Arch Linux uses the PKGBUILD from the repository;
-  every release also ships standalone
+  apt, dnf and pacman channels for the <a href="https://github.com/LunaBaloona/NewNyth">NewNyth</a>
+  Roccat Nyth driver. Every release also ships standalone
   <a href="https://github.com/LunaBaloona/NewNyth/releases/latest">packages</a>.
 </p>
 
@@ -178,9 +220,19 @@ sudo curl -fsSL $PAGES_URL/dnf/newnyth.repo -o /etc/yum.repos.d/newnyth.repo
 sudo dnf install newnyth
 </pre>
 
+<h2>Arch Linux and derivatives (pacman)</h2>
+<pre>
+curl -fsSL $PAGES_URL/newnyth.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key $KEY_FPR
+printf '\n[newnyth]\nServer = $PAGES_URL/pacman/\$arch\n' |
+  sudo tee -a /etc/pacman.conf
+sudo pacman -Syu newnyth
+</pre>
+
 <p>
-  Repository metadata is GPG-signed; packages are authenticated by the
-  checksums inside the signed manifests. Signing key fingerprint:
+  Repository metadata is GPG-signed; apt and dnf packages are
+  authenticated by the checksums inside the signed manifests, and pacman
+  packages carry their own signatures. Signing key fingerprint:
   <code>$KEY_FPR_SHORT</code>
   (<a href="$PAGES_URL/newnyth.asc">public key</a>).
 </p>
@@ -194,4 +246,7 @@ if [ ${#DEBS[@]} -gt 0 ]; then
 fi
 if [ ${#RPMS[@]} -gt 0 ]; then
   echo "  dnf: $(find "$DNF_DIR" -maxdepth 1 -name '*.rpm' | wc -l) package(s) in $DNF_DIR"
+fi
+if [ ${#ARCHPKGS[@]} -gt 0 ]; then
+  echo "  pacman: $(find "$PAC_DIR" -maxdepth 1 -name '*.pkg.tar.zst' | wc -l) package(s) in $PAC_DIR"
 fi

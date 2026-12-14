@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A signed pacman repository for Arch Linux and Arch-based
+  distributions, served next to the apt and dnf repositories at
+  https://lunabaloona.github.io/NewNyth/. Once it is set up, NewNyth
+  updates arrive with `pacman -Syu`; the README has the setup steps.
+  Each release also ships the Arch package
+  (`newnyth-X.Y.Z-1-x86_64.pkg.tar.zst`) as a download.
+
+### Changed
+
+- The configuration window and NewNyth Mini now use egui 0.38 (from
+  0.37). Text rows draw about a pixel taller; nothing else should look
+  different. Building from source still needs Rust 1.95.
+- The `.deb`, `.rpm` and pacman packages now look after the nythd user
+  service themselves: a first install enables and starts it for every
+  user in a desktop session, an upgrade restarts it wherever it is
+  running (so the new version takes over at once), and removal stops and
+  disables it. Before, each user had to run `systemctl --user` by hand,
+  and without that, auto-switching and window capture silently did
+  nothing.
+- The PKGBUILD no longer produces a separate `newnyth-debug` package,
+  and it now finds the binaries when `CARGO_TARGET_DIR` points the
+  build somewhere else.
+
+### Fixed
+
+- Adding or capturing an application on the Auto-switch tab no longer
+  waits forever when the nythd service is not running. The capture is
+  cancelled and the status bar says how to start the service.
+
 ## [1.2.1] - 2026-12-11
 
 ### Security

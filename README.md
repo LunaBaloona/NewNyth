@@ -104,15 +104,20 @@ Then, whichever route you used:
 # the udev rule's uaccess tag. Only a raw TTY or SSH session needs the
 # roccat group as well:
 sudo usermod -aG roccat $USER   # optional; log out and back in if used
-systemctl --user enable --now nythd
+systemctl --user enable --now nythd   # the packages do this for you, see below
 newnyth
 ```
 
-### Package repositories (apt / dnf)
+The `.deb`, `.rpm` and pacman packages enable and start `nythd` for every
+user who is logged in to a desktop session while the package installs. If
+you installed from a TTY or over SSH, run the `systemctl` line above
+yourself.
 
-Debian/Ubuntu and Fedora/RHEL/openSUSE machines can track releases with
-the system package manager; updates then arrive through the usual
-`apt upgrade` / `dnf upgrade`. The repositories are served from
+### Package repositories (apt / dnf / pacman)
+
+Debian/Ubuntu, Fedora/RHEL/openSUSE and Arch-based machines can track
+releases with the system package manager; updates then arrive through the
+usual `apt upgrade` / `dnf upgrade` / `pacman -Syu`. The repositories are served from
 [GitHub Pages](https://lunabaloona.github.io/NewNyth/) and their
 metadata is GPG-signed:
 
@@ -126,9 +131,21 @@ sudo apt update && sudo apt install newnyth
 # Fedora / RHEL / openSUSE
 sudo curl -fsSL https://lunabaloona.github.io/NewNyth/dnf/newnyth.repo -o /etc/yum.repos.d/newnyth.repo
 sudo dnf install newnyth
+
+# Arch Linux and derivatives (EndeavourOS, CachyOS, ...)
+curl -fsSL https://lunabaloona.github.io/NewNyth/newnyth.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 24FE650C9319721840B815458D4484E09C89B720
+printf '\n[newnyth]\nServer = https://lunabaloona.github.io/NewNyth/pacman/$arch\n' |
+  sudo tee -a /etc/pacman.conf
+sudo pacman -Syu newnyth
 ```
 
 Then run the same follow-up steps as above.
+
+The pacman package is built against current Arch Linux. Distributions
+that hold packages back for a while (Manjaro's stable branch, for
+example) may not have new enough libraries yet; build with `makepkg`
+there instead (see below).
 
 ### Arch Linux
 
@@ -157,6 +174,9 @@ sudo usermod -aG roccat $USER   # optional; log out and back in if used
 ```
 
 #### Next, build and install
+
+The [pacman repository](#package-repositories-apt--dnf--pacman) is the
+easiest route. To build from source instead:
 
 ```bash
 git clone https://github.com/LunaBaloona/NewNyth.git
@@ -197,20 +217,25 @@ newnyth-mini
 | `.rpm` | download the new release's `.rpm`, then `sudo dnf upgrade ./newnyth-*.x86_64.rpm` |
 | apt repo | `sudo apt update && sudo apt upgrade newnyth` |
 | dnf repo | `sudo dnf upgrade newnyth` |
+| pacman repo | `sudo pacman -Syu` |
 | tarball | download + re-run `./install-prebuilt.sh` |
 | Arch `makepkg` | `git pull` in the checkout, then `makepkg -si` |
 | `install.sh` | `git pull`, then `./install.sh` again |
 
-> The daemon runs inside your login session, so package managers cannot
-> restart it. After a `.deb`/`.rpm` upgrade, hand the mouse over to the
-> new binary yourself: `systemctl --user restart nythd`. The `install.sh`
-> and tarball installers do this restart for you.
+> The daemon runs inside your login session. On an upgrade, the `.deb`,
+> `.rpm` and pacman packages restart `nythd` for every logged-in user
+> whose daemon is running, so the new binary takes over straight away; a
+> daemon you stopped or disabled stays that way. The `install.sh` and
+> tarball installers do the same restart. If a restart was missed (you
+> were not logged in during the upgrade), run
+> `systemctl --user restart nythd`.
 
 > Everything is distributed from this repository's
 > [Releases page](https://github.com/LunaBaloona/NewNyth/releases). The
-> [apt and dnf repositories](#package-repositories-apt--dnf) mirror every
-> published release, so those two channels upgrade in place; there is no
-> AUR package, so the Arch channels update by rebuilding from the checkout.
+> [apt, dnf and pacman repositories](#package-repositories-apt--dnf--pacman)
+> mirror every published release, so those channels upgrade in place. There
+> is no AUR package; a `makepkg` install updates by rebuilding from the
+> checkout.
 > If a different package channel would help you, say so in the
 > [issue tracker](https://github.com/LunaBaloona/NewNyth/issues).
 
@@ -410,7 +435,7 @@ cargo clippy
 cargo fmt --all
 ```
 
-The binaries will be at `target/release/`. Minimum Rust version: **1.95** (required by `eframe 0.37`).
+The binaries will be at `target/release/`. Minimum Rust version: **1.95** (required by `eframe 0.38`).
 
 ### Contributing
 

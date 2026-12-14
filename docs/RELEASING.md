@@ -89,7 +89,14 @@ with these assets:
 - `newnyth-X.Y.Z-x86_64-linux.tar.gz` (with `install-prebuilt.sh`)
 - `newnyth_X.Y.Z-1_amd64.deb` (Debian 13 / Ubuntu 24.04 and newer)
 - `newnyth-X.Y.Z-1.x86_64.rpm` (Fedora / RHEL / openSUSE)
+- `newnyth-X.Y.Z-1-x86_64.pkg.tar.zst` (Arch Linux and derivatives)
 - `SHA256SUMS.txt`
+
+The Arch package comes from a second job (`arch`) that runs `makepkg`
+with the repository's `PKGBUILD` in an `archlinux:base-devel` container
+once the first job has created the draft; it adds its own line to
+`SHA256SUMS.txt`. Wait for both jobs before publishing. If only the
+`arch` job fails, re-run that job alone from the workflow run page.
 
 ## 4. Publish the release
 
@@ -114,19 +121,24 @@ cleanup.
 
 ## Maintaining the package repositories
 
-Published releases are mirrored into signed apt and dnf repositories
+Published releases are mirrored into signed apt, dnf and pacman repositories
 served from the `gh-pages` branch at
 `https://lunabaloona.github.io/NewNyth/` (the landing page there shows
 the setup commands for each distro family). The `Package repositories`
 workflow reruns automatically whenever a release is published, edited,
-unpublished or deleted, and each run rebuilds both repositories from
+unpublished or deleted, and each run rebuilds every repository from
 scratch out of every published non-prerelease release, so nothing needs
-manual upkeep beyond the secrets below.
+manual upkeep beyond the secrets below. A pacman database holds one
+version per package, so the pacman repository carries only the newest
+release; releases from before 1.3.0 have no Arch package and are skipped.
 
 The trust model: all repository metadata (apt `Release`, dnf
 `repomd.xml`) is GPG-signed with the repo key, and the signed manifests
-pin the checksum of every package. Individual packages are not
-separately signed (matching how Debian ships `.deb`s).
+pin the checksum of every package. apt and dnf packages are not
+separately signed (matching how Debian ships `.deb`s); pacman packages
+get a detached `.sig` beside them, because pacman checks package
+signatures by default. pacman users trust the key with
+`pacman-key --lsign-key`, so rotating it (below) affects them too.
 
 ### One-time setup: the signing key
 
@@ -182,5 +194,6 @@ half anywhere you like; the workflow publishes it onto the pages site.
 Regenerate the key (same commands) and replace both secrets. Rotation
 is breaking for existing installs: their pinned key can no longer verify
 the re-signed metadata, so every user must re-download the new
-`newnyth.gpg` / `newnyth.asc`. Only rotate if the key actually leaked
+`newnyth.gpg` / `newnyth.asc` (pacman users: `pacman-key --add` and
+`--lsign-key` the new key). Only rotate if the key actually leaked
 or expires, and announce it in the next release's notes.

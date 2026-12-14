@@ -29,6 +29,9 @@ optdepends=(
     'xdotool: window tracking fallback for XWayland apps'
 )
 install=newnyth.install
+# No split -debug package: the binaries are what users install, and the
+# pacman repository publishes exactly one package per release.
+options=('!debug')
 
 # Build from the local directory — no source tarball needed.
 # Run makepkg from inside the newnyth project directory.
@@ -47,12 +50,14 @@ check() {
 
 package() {
     cd "$startdir"
+    # Follow cargo if CARGO_TARGET_DIR moved the build tree elsewhere.
+    local target="${CARGO_TARGET_DIR:-target}"
 
     # Binaries
-    install -Dm755 "target/release/nythctl"       "${pkgdir}/usr/bin/nythctl"
-    install -Dm755 "target/release/nythd"          "${pkgdir}/usr/bin/nythd"
-    install -Dm755 "target/release/newnyth"        "${pkgdir}/usr/bin/newnyth"
-    install -Dm755 "target/release/newnyth-mini"   "${pkgdir}/usr/bin/newnyth-mini"
+    install -Dm755 "${target}/release/nythctl"       "${pkgdir}/usr/bin/nythctl"
+    install -Dm755 "${target}/release/nythd"          "${pkgdir}/usr/bin/nythd"
+    install -Dm755 "${target}/release/newnyth"        "${pkgdir}/usr/bin/newnyth"
+    install -Dm755 "${target}/release/newnyth-mini"   "${pkgdir}/usr/bin/newnyth-mini"
 
     # udev rules (packaged rules belong under /usr/lib; /etc is for admins)
     install -Dm644 "udev/70-roccat-nyth.rules" \
@@ -62,9 +67,12 @@ package() {
     install -Dm644 "systemd/roccat.sysusers" \
         "${pkgdir}/usr/lib/sysusers.d/roccat.conf"
 
-    # systemd user service
+    # systemd user service, and the helper the install scriptlets use to
+    # start or restart it for the users logged in at the time
     install -Dm644 "systemd/nythd.service" \
         "${pkgdir}/usr/lib/systemd/user/nythd.service"
+    install -Dm755 "packaging/nythd-user-service" \
+        "${pkgdir}/usr/lib/newnyth/nythd-user-service"
 
     # Application icon
     # Installs assets/newnyth.png to the hicolor icon theme.

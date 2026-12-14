@@ -1,6 +1,6 @@
 name: Package repositories
 
-# Publishing a release refreshes the signed apt and dnf channels served
+# Publishing a release refreshes the signed apt, dnf and pacman channels served
 # from the gh-pages branch (https://lunabaloona.github.io/NewNyth/).
 # Every run is a full regeneration from all published, non-prerelease
 # releases, so an unpublished or deleted release drops out of the
@@ -64,8 +64,8 @@ jobs:
           while read -r tag; do
             echo "::group::$tag"
             gh release download "$tag" \
-              -p '*.deb' -p '*.rpm' --dir release-assets \
-              || echo "no .deb/.rpm assets on $tag"
+              -p '*.deb' -p '*.rpm' -p '*.pkg.tar.zst' --dir release-assets \
+              || echo "no .deb/.rpm/.pkg.tar.zst assets on $tag"
             echo "::endgroup::"
           done
           ls -l release-assets
@@ -92,7 +92,7 @@ jobs:
           fi
           # Clear the previously generated areas so a deleted release
           # really disappears; everything in the pages tree is rebuilt.
-          rm -rf ghpages/apt ghpages/dnf ghpages/index.html \
+          rm -rf ghpages/apt ghpages/dnf ghpages/pacman ghpages/index.html \
             ghpages/newnyth.asc ghpages/newnyth.gpg
           cp -a pages/. ghpages/
           git -C ghpages add -A
