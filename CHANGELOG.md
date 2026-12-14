@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and it now finds the binaries when `CARGO_TARGET_DIR` points the
   build somewhere else.
 
+### Fixed
+
+- Adding or capturing an application on the Auto-switch tab no longer
+  waits forever when the nythd service is not running. The capture is
+  cancelled and the status bar says how to start the service.
+
 ## [1.2.1] - 2026-12-11
 
 ### Security

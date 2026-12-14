@@ -329,9 +329,9 @@ impl NythConfigApp {
                                                     .autoswitch
                                                     .apps_for_profile(profile_idx)
                                                     .len();
-                                                self.capturing_for = Some((profile_idx, slot));
-                                                DeviceState::start_capture();
-                                                self.set_status(
+                                                self.begin_capture(
+                                                    profile_idx,
+                                                    slot,
                                                     format!(
                                                         "Click a window to add it to Mouse Profile {}…",
                                                         profile_idx + 1
@@ -377,9 +377,9 @@ impl NythConfigApp {
                                                 )
                                                 .clicked()
                                             {
-                                                self.capturing_for = Some((profile_idx, slot));
-                                                DeviceState::start_capture();
-                                                self.set_status(
+                                                self.begin_capture(
+                                                    profile_idx,
+                                                    slot,
                                                     format!(
                                                         "Click a window to replace slot {} in MP {}…",
                                                         slot + 1,

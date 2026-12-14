@@ -146,3 +146,39 @@ fn a_lock_the_daemon_cannot_apply_is_reported() {
         "a daemon that applies it: no warning"
     );
 }
+
+#[test]
+fn a_capture_without_the_daemon_is_cancelled() {
+    // begin_capture would write the request file, so the capture state is
+    // set directly. The cancel only removes the two transient handshake
+    // files (capture request and answer), never a config file.
+    let ctx = egui::Context::default();
+    let mut app = app(false, Ok(()));
+    app.capturing_for = Some((2, 0));
+    app.daemon.submit(Call::IsRunning, DaemonThen::CaptureCheck);
+    settle(&mut app, &ctx);
+    assert_eq!(app.capturing_for, None);
+    assert_eq!(status(&app), CAPTURE_NEEDS_DAEMON);
+
+    let mut app = self::app(true, Ok(()));
+    app.capturing_for = Some((2, 0));
+    app.set_status("Click a window", &ctx);
+    app.daemon.submit(Call::IsRunning, DaemonThen::CaptureCheck);
+    settle(&mut app, &ctx);
+    assert_eq!(
+        app.capturing_for,
+        Some((2, 0)),
+        "a running daemon: keep waiting"
+    );
+    assert_eq!(status(&app), "Click a window");
+}
+
+#[test]
+fn a_capture_cancelled_before_the_check_stays_quiet() {
+    let ctx = egui::Context::default();
+    let mut app = app(false, Ok(()));
+    app.set_status("Capture cancelled", &ctx);
+    app.daemon.submit(Call::IsRunning, DaemonThen::CaptureCheck);
+    settle(&mut app, &ctx);
+    assert_eq!(status(&app), "Capture cancelled");
+}

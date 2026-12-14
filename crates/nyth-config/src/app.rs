@@ -106,6 +106,10 @@ enum After {
 /// How long the GUI waits after the last edit before Auto-apply writes it.
 const AUTO_APPLY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// Shown when a window capture starts but nythd is not on the bus.
+const CAPTURE_NEEDS_DAEMON: &str = "nythd is not running, so no window can be captured. \
+     Start it with: systemctl --user enable --now nythd";
+
 /// Tag on each device job: what the window does with its outcome.
 enum Then {
     Loaded {
@@ -153,6 +157,9 @@ enum DaemonThen {
     TcuStart,
     /// A profile was just locked: warn if the daemon will not apply it.
     LockCheck,
+    /// A window capture just started: only nythd sees focus changes, so
+    /// without it the capture would wait forever. Cancel it and say why.
+    CaptureCheck,
 }
 
 pub struct NythConfigApp {
@@ -303,6 +310,17 @@ impl NythConfigApp {
         self.status_message = Some((msg.into(), ctx.input(|i| i.time)));
     }
 
+    /// Start capturing the next focused window into `slot` of
+    /// `profile_idx`, and check in the background that nythd is there to
+    /// see it (see [`DaemonThen::CaptureCheck`]).
+    fn begin_capture(&mut self, profile_idx: u8, slot: usize, msg: String, ctx: &egui::Context) {
+        self.capturing_for = Some((profile_idx, slot));
+        DeviceState::start_capture();
+        self.set_status(msg, ctx);
+        self.daemon
+            .submit(Call::IsRunning, DaemonThen::CaptureCheck);
+    }
+
     /// Re-read everything from the mouse (header Refresh).
     fn reload_device(&mut self) {
         self.submit(Job::Load, Then::Loaded { initial: false });
@@ -380,6 +398,13 @@ impl NythConfigApp {
             }
             (DaemonThen::LockCheck, Reply::LockWarning(Some(warning))) => {
                 self.set_status(warning, ctx);
+            }
+            (DaemonThen::CaptureCheck, Reply::IsRunning(false)) => {
+                // The capture may have been cancelled or finished already.
+                if self.capturing_for.take().is_some() {
+                    DeviceState::cancel_capture();
+                    self.set_status(CAPTURE_NEEDS_DAEMON, ctx);
+                }
             }
             _ => {}
         }
