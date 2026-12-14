@@ -2144,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "nyth-config"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "bytemuck",
  "eframe",
@@ -2161,7 +2161,7 @@ dependencies = [
 
 [[package]]
 name = "nyth-mini"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "eframe",
  "egui",
@@ -2174,7 +2174,7 @@ dependencies = [
 
 [[package]]
 name = "nythctl"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "bytemuck",
  "clap",
@@ -2187,7 +2187,7 @@ dependencies = [
 
 [[package]]
 name = "nythd"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "bytemuck",
  "env_logger",
@@ -3025,7 +3025,7 @@ dependencies = [
 
 [[package]]
 name = "roccat-nyth-hid"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "bytemuck",
  "log",
@@ -3035,7 +3035,7 @@ dependencies = [
 
 [[package]]
 name = "roccat-nyth-profile"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "bytemuck",
  "log",
