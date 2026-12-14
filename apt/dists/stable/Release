@@ -2,7 +2,7 @@ Origin: NewNyth
 Label: NewNyth
 Suite: stable
 Codename: stable
-Date: Mon, 14 Dec 2026 16:01:11 UTC
+Date: Mon, 14 Dec 2026 16:02:11 UTC
 Architectures: amd64
 Components: main
 Description: NewNyth Linux driver packages for Debian and Ubuntu
