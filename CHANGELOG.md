@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-14
+
 ### Added
 
 - A signed pacman repository for Arch Linux and Arch-based
@@ -31,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The PKGBUILD no longer produces a separate `newnyth-debug` package,
   and it now finds the binaries when `CARGO_TARGET_DIR` points the
   build somewhere else.
+- Dependency update: env_logger 0.11.13.
 
 ### Fixed
 
@@ -432,7 +435,8 @@ config file formats - is frozen for all of 1.x
   Wayland app auto-switch and Arch packaging. Earlier history was not
   tracked in a changelog.
 
-[Unreleased]: https://github.com/LunaBaloona/NewNyth/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/LunaBaloona/NewNyth/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/LunaBaloona/NewNyth/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/LunaBaloona/NewNyth/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/LunaBaloona/NewNyth/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/LunaBaloona/NewNyth/compare/v1.0.0...v1.1.0
