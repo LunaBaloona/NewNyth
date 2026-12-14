@@ -6,12 +6,18 @@
 # The udevadm calls below are belt-and-braces for setups where those hooks
 # have been masked.
 
-post_install() {
+_refresh() {
     echo ">>> Reloading udev rules..."
     udevadm control --reload-rules 2>/dev/null || true
     udevadm trigger 2>/dev/null || true
     echo ">>> Updating icon cache..."
     gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true
+}
+
+post_install() {
+    _refresh
+    # Enable and start nythd for whoever is in a desktop session now.
+    /usr/lib/newnyth/nythd-user-service install
     echo ""
     echo ">>> Desktop (systemd-logind) sessions get device access through"
     echo ">>> the rule's TAG+=\"uaccess\" - no group needed. From a TTY or"
@@ -19,7 +25,7 @@ post_install() {
     echo ">>>   sudo usermod -aG roccat \$USER"
     echo ">>> (then log out and back in)."
     echo ""
-    echo ">>> To start the event daemon:"
+    echo ">>> If nythd was not started above, start the event daemon with:"
     echo ">>>   systemctl --user enable --now nythd"
 }
 
@@ -31,13 +37,16 @@ post_upgrade() {
         echo ">>> Removing obsolete /etc/udev/rules.d/90-roccat-nyth.rules..."
         rm -f /etc/udev/rules.d/90-roccat-nyth.rules
     fi
-    post_install
+    _refresh
+    # Hand the mouse to the new nythd wherever the old one is running.
+    /usr/lib/newnyth/nythd-user-service upgrade
+}
+
+pre_remove() {
+    # Stop nythd and drop its enable link while the unit still exists.
+    /usr/lib/newnyth/nythd-user-service remove
 }
 
 post_remove() {
-    echo ">>> Reloading udev rules..."
-    udevadm control --reload-rules 2>/dev/null || true
-    udevadm trigger 2>/dev/null || true
-    echo ">>> Updating icon cache..."
-    gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true
+    _refresh
 }

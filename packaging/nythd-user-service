@@ -1,0 +1,78 @@
+#!/bin/sh
+# Manage the nythd systemd user service from package scriptlets (pacman,
+# dpkg, rpm), which run as root. Each action reaches the user managers of
+# the people logged in right now through `systemctl --user -M <user>@`.
+#
+# usage: nythd-user-service install|upgrade|remove
+#
+#   install  enable and start nythd for every user who is in a desktop
+#            session now (others start it themselves, see the message the
+#            package prints)
+#   upgrade  restart nythd wherever it is running, so the new binary takes
+#            over; a user who stopped or disabled it is left alone
+#   remove   stop and disable nythd for every running user manager, so no
+#            enable link is left pointing at a removed unit
+#
+# Every step is best effort: nothing here may fail the package transaction.
+# Users who are not logged in get nothing; they are told to run
+# `systemctl --user enable --now nythd` instead.
+
+ACTION=${1:-}
+UNIT=nythd.service
+
+case $ACTION in
+    install | upgrade | remove) ;;
+    *)
+        echo "usage: nythd-user-service install|upgrade|remove" >&2
+        exit 0
+        ;;
+esac
+
+# Not booted with systemd (a chroot, a container image build): nothing to do.
+[ -d /run/systemd/system ] || exit 0
+command -v systemctl >/dev/null 2>&1 || exit 0
+
+# One call to one user's manager, bounded so a stuck session cannot hang
+# the package manager.
+user_ctl() {
+    user=$1
+    shift
+    timeout 15 systemctl --user --machine="$user@" "$@" 2>/dev/null
+}
+
+# Users whose systemd user manager is running (user@<uid>.service).
+running_users() {
+    systemctl list-units --plain --no-legend --state=running 'user@*.service' 2>/dev/null |
+        sed -n 's/^user@\([0-9][0-9]*\)\.service.*/\1/p' |
+        while read -r uid; do
+            [ "$uid" -eq 0 ] && continue
+            id -nu "$uid" 2>/dev/null
+        done
+}
+
+for user in $(running_users); do
+    # Let the manager see the new or changed unit file first.
+    user_ctl "$user" daemon-reload
+    case $ACTION in
+        install)
+            # Only desktop sessions: nythd needs graphical-session.target.
+            if user_ctl "$user" is-active --quiet graphical-session.target; then
+                if user_ctl "$user" enable --now "$UNIT"; then
+                    echo ">>> Started nythd for $user"
+                fi
+            fi
+            ;;
+        upgrade)
+            if user_ctl "$user" is-active --quiet "$UNIT"; then
+                if user_ctl "$user" try-restart "$UNIT"; then
+                    echo ">>> Restarted nythd for $user"
+                fi
+            fi
+            ;;
+        remove)
+            user_ctl "$user" disable --now "$UNIT" || true
+            ;;
+    esac
+done
+
+exit 0

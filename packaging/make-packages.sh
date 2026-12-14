@@ -72,6 +72,7 @@ for f in usr/bin/newnyth usr/bin/newnyth-mini usr/bin/nythd usr/bin/nythctl; do
 done
 install -Dm644 "$REPO/udev/70-roccat-nyth.rules" "$DBASE/usr/lib/udev/rules.d/70-roccat-nyth.rules"
 install -Dm644 "$REPO/systemd/nythd.service"     "$DBASE/usr/lib/systemd/user/nythd.service"
+install -Dm755 "$SCRIPT_DIR/nythd-user-service"  "$DBASE/usr/lib/newnyth/nythd-user-service"
 install -Dm644 "$REPO/assets/newnyth.png"        "$DBASE/usr/share/icons/hicolor/128x128/apps/newnyth.png"
 install -Dm644 "$SCRIPT_DIR/io.github.LunaBaloona.NewNyth.desktop" \
     "$DBASE/usr/share/applications/io.github.LunaBaloona.NewNyth.desktop"
@@ -84,6 +85,7 @@ install -Dm644 "$SCRIPT_DIR/io.github.LunaBaloona.NewNythMini.appdata.xml" \
 install -d -m755 "$DBASE/DEBIAN"
 sed "s/^Version: .*/Version: ${VERSION}-1/" "$SCRIPT_DIR/debian/control" > "$DBASE/DEBIAN/control"
 install -m755 "$SCRIPT_DIR/debian/postinst" "$DBASE/DEBIAN/postinst"
+install -m755 "$SCRIPT_DIR/debian/prerm"    "$DBASE/DEBIAN/prerm"
 install -m755 "$SCRIPT_DIR/debian/postrm"   "$DBASE/DEBIAN/postrm"
 dpkg-deb --root-owner-group --build "$DBASE" "$OUT" >/dev/null
 rm -rf "$OUT/stage/deb-root"

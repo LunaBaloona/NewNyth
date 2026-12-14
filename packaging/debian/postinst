@@ -21,13 +21,22 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 fi
 
 if [ "$1" = configure ]; then
+    # $2 is the version being upgraded from; empty on a first install.
+    if [ -z "$2" ]; then
+        # Enable and start nythd for whoever is in a desktop session now.
+        /usr/lib/newnyth/nythd-user-service install
+    else
+        # Hand the mouse to the new nythd wherever the old one is running.
+        /usr/lib/newnyth/nythd-user-service upgrade
+    fi
+    echo ""
     echo ">>> Desktop (logind) sessions get device access through the"
     echo ">>> udev rule's uaccess tag. From a TTY or over SSH, grant"
     echo ">>> yourself the group instead:"
     echo ">>>   sudo usermod -aG roccat \$USER"
     echo ">>> (then log out and back in)."
     echo ""
-    echo ">>> Start the event daemon:"
+    echo ">>> If nythd is not running, start the event daemon with:"
     echo ">>>   systemctl --user enable --now nythd"
 fi
 

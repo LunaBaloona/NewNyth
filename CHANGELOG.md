@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The configuration window and NewNyth Mini now use egui 0.38 (from
   0.37). Text rows draw about a pixel taller; nothing else should look
   different. Building from source still needs Rust 1.95.
+- The `.deb`, `.rpm` and pacman packages now look after the nythd user
+  service themselves: a first install enables and starts it for every
+  user in a desktop session, an upgrade restarts it wherever it is
+  running (so the new version takes over at once), and removal stops and
+  disables it. Before, each user had to run `systemctl --user` by hand,
+  and without that, auto-switching and window capture silently did
+  nothing.
 - The PKGBUILD no longer produces a separate `newnyth-debug` package,
   and it now finds the binaries when `CARGO_TARGET_DIR` points the
   build somewhere else.

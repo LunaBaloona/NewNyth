@@ -67,9 +67,12 @@ package() {
     install -Dm644 "systemd/roccat.sysusers" \
         "${pkgdir}/usr/lib/sysusers.d/roccat.conf"
 
-    # systemd user service
+    # systemd user service, and the helper the install scriptlets use to
+    # start or restart it for the users logged in at the time
     install -Dm644 "systemd/nythd.service" \
         "${pkgdir}/usr/lib/systemd/user/nythd.service"
+    install -Dm755 "packaging/nythd-user-service" \
+        "${pkgdir}/usr/lib/newnyth/nythd-user-service"
 
     # Application icon
     # Installs assets/newnyth.png to the hicolor icon theme.

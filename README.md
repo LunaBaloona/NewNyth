@@ -104,9 +104,14 @@ Then, whichever route you used:
 # the udev rule's uaccess tag. Only a raw TTY or SSH session needs the
 # roccat group as well:
 sudo usermod -aG roccat $USER   # optional; log out and back in if used
-systemctl --user enable --now nythd
+systemctl --user enable --now nythd   # the packages do this for you, see below
 newnyth
 ```
+
+The `.deb`, `.rpm` and pacman packages enable and start `nythd` for every
+user who is logged in to a desktop session while the package installs. If
+you installed from a TTY or over SSH, run the `systemctl` line above
+yourself.
 
 ### Package repositories (apt / dnf / pacman)
 
@@ -217,11 +222,13 @@ newnyth-mini
 | Arch `makepkg` | `git pull` in the checkout, then `makepkg -si` |
 | `install.sh` | `git pull`, then `./install.sh` again |
 
-> The daemon runs inside your login session, so package managers cannot
-> restart it. After a `.deb`/`.rpm` upgrade, hand the mouse over to the
-> new binary yourself: `systemctl --user restart nythd`. The same goes for
-> pacman upgrades, from the repository or from `makepkg`. The `install.sh`
-> and tarball installers do this restart for you.
+> The daemon runs inside your login session. On an upgrade, the `.deb`,
+> `.rpm` and pacman packages restart `nythd` for every logged-in user
+> whose daemon is running, so the new binary takes over straight away; a
+> daemon you stopped or disabled stays that way. The `install.sh` and
+> tarball installers do the same restart. If a restart was missed (you
+> were not logged in during the upgrade), run
+> `systemctl --user restart nythd`.
 
 > Everything is distributed from this repository's
 > [Releases page](https://github.com/LunaBaloona/NewNyth/releases). The

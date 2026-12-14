@@ -1,0 +1,11 @@
+#!/bin/sh
+# prerm for the newnyth Debian/Ubuntu package
+set -e
+
+# On removal (not upgrade), stop nythd and drop its enable link while the
+# unit still exists.
+if [ "$1" = remove ]; then
+    /usr/lib/newnyth/nythd-user-service remove || true
+fi
+
+exit 0
